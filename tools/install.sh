@@ -5,9 +5,9 @@
 set -e
 SRC="$(cd "$(dirname "$0")/.." && pwd)"
 IMAGE=0; [ "$1" = "--image" ] && IMAGE=1
-# Motor radio: por defecto Bost FlowStation (Apache 2.0), rama "bost", crate bluestation-bs
+# Motor radio: por defecto Bost FlowStation (Apache 2.0), rama "main", crate bluestation-bs
 BLUESTATION_REPO="${BLUESTATION_REPO:-https://github.com/Aitorrio/bost-flowstation.git}"
-BLUESTATION_BRANCH="${BLUESTATION_BRANCH:-bost}"
+BLUESTATION_BRANCH="${BLUESTATION_BRANCH:-main}"
 
 
 echo "== EA Station: dependencias"

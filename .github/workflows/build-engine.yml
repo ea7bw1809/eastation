@@ -21,7 +21,7 @@ jobs:
       - name: Compilar bluestation-bs
         run: |
           . "$HOME/.cargo/env"
-          git clone --depth 1 -b bost https://github.com/Aitorrio/bost-flowstation.git /tmp/bs
+          git clone --depth 1 -b main https://github.com/Aitorrio/bost-flowstation.git /tmp/bs
           cd /tmp/bs && cargo build --release -p bluestation-bs
           cp target/release/bluestation-bs "$GITHUB_WORKSPACE/bluestation-bs-arm64"
           git -C /tmp/bs rev-parse HEAD > "$GITHUB_WORKSPACE/bluestation-bs-arm64.commit"
