@@ -1,0 +1,76 @@
+# EA Station · estación base TETRA para Raspberry Pi
+
+Distribución propia para Raspberry Pi (3B+/4/5) con un HAT SDR (SXceiver/SX1255, LimeSDR…) que funciona como estación base TETRA conectada a un core Brew. El panel, el daemon de control y la generación de la configuración son de EA Station. Como motor radio usa `bluestation-bs` de **Bost FlowStation** (EA4HBL, fork de FlowStation de YO6RZV sobre tetra-bluestation, licencia Apache 2.0).
+
+```
+ navegador ── panel web ──REST/SSE── eastation.py ──journald◄── bluestation-bs ── SDR
+                                         └── genera /etc/eastation/bluestation.toml ─┘
+```
+
+## Pestañas del panel
+- **Panel**: indicativo en el aire, 4 timeslots, KPIs, actividad, eventos y terminales.
+- **Terminales / Actividad**: lista con señal y log filtrable, más el log crudo del motor.
+- **Radio**:
+  - Señal TX en directo: espectro, cascada, constelación, EVM, PAPR, fuga de portadora, BW ocupada, offset DC, desequilibrio IQ, temperatura y ganancias reales del SDR.
+  - Frecuencia DL y dúplex: calcula la UL, el main carrier y si el dúplex es estándar o personalizado.
+  - Offset de canal.
+  - Hardware RF: activar o desactivar la radio, dispositivo SoapySDR, PPM, sample rate, antenas y etapas de ganancia.
+- **Temporizadores**:
+  - Llamadas: hangtime, duración máxima de llamada, silencio en subida, registro periódico T351, liberar el grupo si vuelve a hablar el mismo.
+  - Brew: espera para reconectar e histéresis del enlace.
+  - Cada valor se valida con su rango.
+- **Ajustes**:
+  - Celda: colour code, location area, zona horaria, rangos SSI locales, servicios.
+  - Servicios anunciados en SYSINFO.
+  - Lista blanca de ISSI.
+  - Mensaje en la pantalla del terminal.
+  - Reselección de celda.
+  - TOML extra para cualquier sección que el panel no tenga.
+  - Botón para ver el config generado.
+- **Red**: perfiles de conexión a varios servidores Brew (servidor, puerto, TLS, MCC/MNC, ISSI y clave, TGs). Se cambia de servidor con un botón. Cada perfil puede sobrescribir los temporizadores que quieras; los que deja vacíos usan los comunes.
+- **Pantalla**: pantalla Nextion por puerto serie (GPIO `/dev/serial0` o USB). Trae la plantilla para el diseño de EA8DLF (reposo, voz con historial y pantalla tras el PTT, SDS en varias líneas, emergencia). Los comandos de cada momento son editables con variables (`{callsign}`, `{gssi}`, `{pais}`, `{log1}`…), así sirve para cualquier `.tft`.
+- **Sistema**: recursos de la Pi, arrancar/parar/reiniciar la BTS, reiniciar la Pi y cambiar la clave del panel.
+
+Al guardar, EA Station valida los valores, genera el `config.toml` completo, comprueba que es TOML válido, guarda un `.bak` del anterior y reinicia el motor.
+
+## Instalar con un solo comando
+En una Raspberry con **Raspberry Pi OS Lite 64-bit** recién grabado:
+```bash
+curl -sSL https://raw.githubusercontent.com/ea7bw1809/eastation/main/install.sh | sudo bash
+```
+Descarga EA Station de GitHub, instala el panel y los servicios, y se baja el motor radio ya compilado desde Releases (lo compila la acción "Motor arm64"). Si no lo encuentra, lo compila en la Pi.
+
+## Crear la imagen (.img) desde cero
+En un PC Linux x86 con Docker (`sudo apt install qemu-user-static binfmt-support git`):
+```bash
+./tools/build-image.sh
+```
+- Sin nada más, compila Bost FlowStation dentro de la imagen. Es lento por la emulación: de 1 a 3 horas.
+- Más rápido: pon un `bluestation-bs` arm64 ya compilado en `files/`.
+- Driver del SDR: por defecto compila el del **SXceiver** (SoapySX de `tejeez/sxxcvr`, `driver=sx`). Para LimeSDR usa `EASTATION_SDR=lime`; sin driver, `EASTATION_SDR=none`.
+
+El resultado queda en `build/pi-gen/deploy/EAStation-*.img.xz`. Flashéalo con Raspberry Pi Imager. Usuario `eastation` / `cambiame`; panel en `http://eastation.local` con `admin` / `eastation`.
+
+En el primer arranque la radio está **desactivada** (backend `None`), así el panel funciona antes de configurar el RF. Pon tu perfil en Red, tu frecuencia en Radio y activa la radio en Hardware RF.
+
+## Enlace con el motor
+EA Station se conecta al WebSocket interno de `bluestation-bs` (solo `127.0.0.1:8443`, con un usuario y una clave internos que se generan solos). De ahí saca los eventos exactos (registros, llamadas, quién habla, SDS, RSSI, estado de Brew) y los datos RF en directo. Si el enlace cae, sigue funcionando con el log (`patterns.json`).
+
+## Probar sin radio
+```bash
+python3 daemon/eastation.py --demo --port 8080 --web web --etc /tmp/ea
+```
+
+## Ficheros en la Pi
+| Ruta | Qué es |
+|---|---|
+| `/etc/eastation/eastation.json` | todo lo que guarda el panel |
+| `/etc/eastation/bluestation.toml` (+ `.bak`) | config generada del motor (no editar a mano) |
+| `/etc/eastation/patterns.json` | regex para convertir el log en eventos |
+| `/etc/eastation/users.csv` | ISSI → indicativo, nombre |
+
+## API
+`GET /api/state`, `/api/events` (SSE), `/api/log`, `/api/engine-config` (con autenticación). Con autenticación Basic: `POST /api/config`, `/api/profiles/{save|activate|delete}`, `/api/service/{start|stop|restart}`, `/api/password`, `/api/reboot`.
+
+## Licencias
+EA Station. Bost FlowStation / FlowStation / tetra-bluestation: Apache 2.0; respeta sus avisos de licencia si distribuyes la imagen. Los nombres de las claves de configuración siguen el `example_config/config.toml` de Bost FlowStation.

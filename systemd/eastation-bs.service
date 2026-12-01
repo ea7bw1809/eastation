@@ -1,0 +1,17 @@
+[Unit]
+Description=EA Station - motor radio TETRA (bluestation-bs)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+# El daemon regenera /etc/eastation/bluestation.toml antes de cada reinicio
+Environment=RUST_LOG=info,tetra_entities::cmce=info
+ExecStart=/opt/eastation/engine/bin/bluestation-bs /etc/eastation/bluestation.toml
+Restart=on-failure
+RestartSec=5
+Nice=-10
+CPUSchedulingPolicy=fifo
+CPUSchedulingPriority=50
+
+[Install]
+WantedBy=multi-user.target

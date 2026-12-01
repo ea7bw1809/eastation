@@ -1,0 +1,2 @@
+Opcional: pon aquí 'bluestation-bs' (binario arm64 ya compilado) para no compilarlo dentro de la imagen,
+y 'soapy/SoapySDR/...' con el módulo SoapySDR de tu HAT.

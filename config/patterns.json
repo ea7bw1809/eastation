@@ -1,0 +1,13 @@
+{
+  "_nota": "Expresiones regulares sobre el log del motor (journalctl -o cat). Ajusta 're' a tu log real; grupos con nombre: issi, gssi, ts, rssi, dst, text. Se aplica la PRIMERA regla que coincida.",
+  "rules": [
+    {"action": "register",       "re": "(?i)(?:location update|registration|registered).*?issi[=: ]+(?P<issi>\\d+)(?:.*?rssi[=: ]+(?P<rssi>-?\\d+))?"},
+    {"action": "deregister",     "re": "(?i)(?:detach|deregist|itsi detach).*?issi[=: ]+(?P<issi>\\d+)"},
+    {"action": "net_call_start", "re": "(?i)(?:network call ready|network group ready)(?:.*?issi[=: ]+(?P<issi>\\d+))?(?:.*?gssi[=: ]+(?P<gssi>\\d+))?(?:.*?ts[=: ]+(?P<ts>[1-4]))?"},
+    {"action": "call_start",     "re": "(?i)group call (?:setup|started|granted).*?issi[=: ]+(?P<issi>\\d+).*?gssi[=: ]+(?P<gssi>\\d+)(?:.*?ts[=: ]+(?P<ts>[1-4]))?"},
+    {"action": "call_end",       "re": "(?i)(?:group call ended|call released|local end)(?:.*?gssi[=: ]+(?P<gssi>\\d+))?"},
+    {"action": "sds",            "re": "(?i)sds.*?(?:src|issi)[=: ]+(?P<issi>\\d+).*?(?:dst|to)[=: ]+(?P<dst>\\d+).*?(?:text|msg)[=: ]+\"?(?P<text>[^\"]*)"},
+    {"action": "engine_up",      "re": "(?i)(?:base station (?:started|running)|tx enabled|mcch active)"},
+    {"action": "engine_error",   "re": "(?i)\\b(?:error|panic|failed)\\b"}
+  ]
+}

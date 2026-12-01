@@ -1,0 +1,35 @@
+# Compila el motor radio (bluestation-bs de Bost FlowStation) para Raspberry Pi 64-bit
+# y lo publica en Releases. El instalador lo descarga de ahí en vez de compilarlo en la Pi.
+name: Motor arm64
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm
+    container: debian:bookworm          # glibc de bookworm: funciona en bookworm y trixie
+    steps:
+      - uses: actions/checkout@v4
+      - name: Dependencias
+        run: |
+          apt-get update
+          apt-get install -y git curl build-essential pkg-config cmake clang libssl-dev libsoapysdr-dev
+          curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+      - name: Compilar bluestation-bs
+        run: |
+          . "$HOME/.cargo/env"
+          git clone --depth 1 -b bost https://github.com/Aitorrio/bost-flowstation.git /tmp/bs
+          cd /tmp/bs && cargo build --release -p bluestation-bs
+          cp target/release/bluestation-bs "$GITHUB_WORKSPACE/bluestation-bs-arm64"
+          git -C /tmp/bs rev-parse HEAD > "$GITHUB_WORKSPACE/bluestation-bs-arm64.commit"
+      - name: Publicar en Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_type == 'tag' && github.ref_name || 'motor-latest' }}
+          name: Motor radio arm64
+          files: |
+            bluestation-bs-arm64
+            bluestation-bs-arm64.commit

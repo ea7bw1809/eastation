@@ -1,0 +1,13 @@
+[Unit]
+Description=EA Station - panel y control de la BTS TETRA
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/bin/python3 /opt/eastation/daemon/eastation.py --port 80 --web /opt/eastation/web
+Restart=always
+RestartSec=3
+User=root
+
+[Install]
+WantedBy=multi-user.target

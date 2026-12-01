@@ -1,0 +1,1080 @@
+#!/usr/bin/env python3
+"""
+EA Station - daemon de control para estación base TETRA
+2026
+
+- Sigue el log (journald) del motor radio (BlueStation / Nexus-BS) y lo
+  convierte en eventos: registros, llamadas de grupo, SDS, estado.
+- Genera el config.toml del motor a partir de /etc/eastation/eastation.json
+  y una plantilla (bluestation.toml.tpl).
+- Sirve el panel web y una API REST + SSE (eventos en vivo).
+
+Solo usa la librería estándar de Python (nada que instalar).
+Modo demo:  python3 eastation.py --demo --port 8080 --web ../web
+"""
+import argparse, base64, hashlib, json, os, random, re, shutil, subprocess
+import threading, time, collections
+from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
+from urllib.parse import urlparse, parse_qs
+
+VERSION = "0.8.0"
+ETC = "/etc/eastation"
+MASK = "••••"
+PROFILE_NET_KEYS = ("mcc", "mnc", "core_host", "core_port", "core_tls", "core_user", "core_pass")
+
+# Plantilla para el diseño Nextion de EA8DLF (Tetra_JCT_Nextion_Display):
+# page0 reposo · page1 voz · page3 emergencia · page4 SDS
+NEXTION_EA8DLF = {
+    "enabled": False, "port": "/dev/serial0", "baud": 9600, "refresh_secs": 5, "encoding": "latin-1",
+    "post_call_secs": 20, "sds_secs": 15, "emergency_secs": 25, "sds_line_chars": 30,
+    "on_idle": ['page 0', 't_ip.txt="IP: {ip:.18}"', 't_temp.txt="{temp}°C"', 't_volt.txt="{volt}"',
+                't_hora.txt="{time}"', 't_fecha.txt="{date}"', 't_mcc.txt="MCC:{mcc} MNC:{mnc}"',
+                't_hist1.txt="{hist1:.50}"', 't_hist2.txt="{hist2:.50}"'],
+    "on_call_start": ['page 1', 't_freq.txt="{freq_line:.45}"', 't_main.txt="{callsign}  {name:.22}"',
+                      't_pais.txt="{pais:.20}"', 't_provincia.txt="{region:.25}"', 't_tipo.txt="{tipo:.25}"',
+                      't_mcc_p1.txt="MCC:{mcc} MNC:{mnc}"', 't_tg.txt="TG: {gssi}"',
+                      't_log1.txt="{log1:.50}"', 't_log2.txt="{log2:.50}"', 't_log3.txt="{log3:.50}"',
+                      't_log4.txt="{log4:.50}"', 't_log5.txt="{log5:.50}"'],
+    "on_call_tick": ['t_hora.txt="{time_s}  {elapsed} s  {temp}°C"'],
+    "on_call_end": ['t_tipo.txt="Fin · {dur} s"', 't_log1.txt="{log1:.50}"', 't_log2.txt="{log2:.50}"',
+                    't_log3.txt="{log3:.50}"', 't_log4.txt="{log4:.50}"', 't_log5.txt="{log5:.50}"'],
+    "on_sds": ['page 4', 't_sfreq.txt="{freq_line:.45}"', 't_sds.txt="{callsign}  {name:.22}"',
+               't_hora.txt="{date} {time}"', 't_smg.txt="{sds1}"', 't_smg2.txt="{sds2}"', 't_smg3.txt="{sds3}"',
+               't_smg4.txt="{sds4}"', 't_smg5.txt="{sds5}"'],
+    "on_emergency": ['page 3', 't_emerg_call.txt="{callsign} {name:.22}"', 't_emerg_issi.txt="ISSI: {issi}"',
+                     't_emerg_tg.txt="TG: {dst}"', 't_emerg_gps.txt="GPS: --"', 't_ecalle.txt=""',
+                     't_epob.txt="{region:.40}"', 't_emerg_hora.txt="{date} {time_s}"'],
+    "on_register": [],
+}
+NX_EVENTS = ("on_idle", "on_call_start", "on_call_tick", "on_call_end", "on_sds", "on_emergency", "on_register")
+
+# Prefijos de indicativo -> país (el más largo gana)
+PREFIJOS = {"EA": "España", "EB": "España", "EC": "España", "ED": "España", "EE": "España", "EF": "España",
+    "EG": "España", "EH": "España", "AM": "España", "AN": "España", "AO": "España", "CT": "Portugal", "CS": "Portugal",
+    "CR": "Portugal", "CU": "Azores", "F": "Francia", "TM": "Francia", "I": "Italia", "IZ": "Italia", "IK": "Italia",
+    "DL": "Alemania", "DA": "Alemania", "DB": "Alemania", "DC": "Alemania", "DD": "Alemania", "DF": "Alemania",
+    "DG": "Alemania", "DH": "Alemania", "DJ": "Alemania", "DK": "Alemania", "DM": "Alemania", "DO": "Alemania",
+    "G": "Inglaterra", "M": "Inglaterra", "2E": "Inglaterra", "GM": "Escocia", "MM": "Escocia", "GW": "Gales",
+    "MW": "Gales", "GI": "Irlanda del Norte", "EI": "Irlanda", "ON": "Bélgica", "PA": "Países Bajos", "PD": "Países Bajos",
+    "PE": "Países Bajos", "PH": "Países Bajos", "HB9": "Suiza", "OE": "Austria", "SP": "Polonia", "SQ": "Polonia",
+    "SO": "Polonia", "OK": "Chequia", "OL": "Chequia", "OM": "Eslovaquia", "YO": "Rumanía", "LZ": "Bulgaria",
+    "SV": "Grecia", "9A": "Croacia", "S5": "Eslovenia", "HA": "Hungría", "HG": "Hungría", "OZ": "Dinamarca",
+    "SM": "Suecia", "SA": "Suecia", "LA": "Noruega", "LB": "Noruega", "OH": "Finlandia", "LY": "Lituania",
+    "YL": "Letonia", "ES": "Estonia", "UR": "Ucrania", "UT": "Ucrania", "LX": "Luxemburgo", "3A": "Mónaco",
+    "C3": "Andorra", "ZB": "Gibraltar", "9H": "Malta", "TA": "Turquía", "4X": "Israel", "CN": "Marruecos",
+    "K": "EE. UU.", "W": "EE. UU.", "N": "EE. UU.", "AA": "EE. UU.", "AB": "EE. UU.", "AC": "EE. UU.",
+    "AD": "EE. UU.", "AE": "EE. UU.", "AF": "EE. UU.", "AG": "EE. UU.", "AI": "EE. UU.", "AJ": "EE. UU.", "AK": "EE. UU.",
+    "VE": "Canadá", "VA": "Canadá", "XE": "México", "LU": "Argentina", "PY": "Brasil", "PU": "Brasil",
+    "CE": "Chile", "CX": "Uruguay", "HK": "Colombia", "YV": "Venezuela", "OA": "Perú", "CO": "Cuba", "VK": "Australia",
+    "ZL": "Nueva Zelanda", "JA": "Japón", "ZS": "Sudáfrica"}
+ZONAS_EA = {"1": "Noroeste", "2": "Norte", "3": "Cataluña", "4": "Centro", "5": "Levante",
+            "6": "Baleares", "7": "Andalucía", "8": "Canarias", "9": "Ceuta y Melilla"}
+
+def pais_de(cs):
+    cs = str(cs or "").upper()
+    for n in (3, 2, 1):
+        if cs[:n] in PREFIJOS: return PREFIJOS[cs[:n]]
+    return ""
+
+def zona_de(cs):
+    cs = str(cs or "").upper(); m = re.match(r"^(?:E[A-H]|A[M-O])(\d)", cs)
+    return ZONAS_EA.get(m.group(1), "") if m else ""
+
+DEFAULT_CFG = {
+    "station": {"name": "EA Station", "callsign": "N0CALL", "location": "",
+                "lat": 0.0, "lon": 0.0},
+    # red activa (se copia desde el perfil activo)
+    "network": {"mcc": 901, "mnc": 1, "core_host": "",
+                "core_port": 443, "core_tls": True, "core_user": "", "core_pass": ""},
+    # [phy_io] + [phy_io.soapysdr]
+    "rf": {"enabled": False, "device": "driver=sx", "dl_freq_hz": 438000000, "duplex_hz": -10000000,
+           "ppm_err": 0.0, "sample_rate": 0, "rx_antenna": "", "tx_antenna": "",
+           "gains": {}},
+    # [cell_info]
+    "cell": {"freq_band": 4, "duplex_spacing": 4, "freq_offset": 0, "location_area": 1,
+             "colour_code": 1, "timezone": "Europe/Madrid", "local_ssi_ranges": [[0, 90]],
+             "system_wide_services": True, "voice_service": True,
+             "flags": {"registration": True, "deregistration": True, "priority_cell": False,
+                       "no_minimum_mode": False, "migration": False,
+                       "circuit_mode_data_service": False, "aie_service": False,
+                       "sndcp_service": False, "advanced_link": False},
+             "reselect": {"enabled": False, "slow_threshold_db": 20, "fast_threshold_db": 10,
+                          "slow_hysteresis_db": 10, "fast_hysteresis_db": 6},
+             "home_text": "", "home_interval": 96,
+             "issi_whitelist": []},
+    # temporizadores (claves de [cell_info] y [brew])
+    "timers": {"hangtime_secs": 5, "call_timeout_secs": 120, "ul_inactivity_secs": 3,
+               "periodic_registration_secs": 3600,
+               "release_group_on_same_speaker_retake": False,
+               "reconnect_delay_secs": 15, "backhaul_hysteresis_secs": 3},
+    "brew_features": {"feature_sds_enabled": True},
+    "advanced": {"extra_toml": ""},
+    # acceso interno al panel del motor (solo 127.0.0.1) para leer eventos y datos RF
+    "engine_dash": {"user": "eastation", "password": "", "port": 8443},
+    # Pantalla Nextion por puerto serie. Cada evento envía una lista de comandos Nextion
+    # con {variables}; así sirve para cualquier diseño HMI (.tft).
+    "nextion": NEXTION_EA8DLF,
+    "talkgroups": [9, 214, 91],
+    # Perfiles de conexión a distintos servidores Brew. Uno está activo.
+    "profiles": [],
+    "active_profile": "",
+    "engine": {"unit": "eastation-bs.service", "journal_unit": "eastation-bs.service",
+               "output": ETC + "/bluestation.toml"},
+    "web": {"admin_user": "admin", "admin_pass_sha256":
+            hashlib.sha256(b"eastation").hexdigest()},
+}
+
+# Rangos válidos (los del config de ejemplo de FlowStation). (min, max, ¿0 permitido?)
+RANGES = {
+    ("timers", "hangtime_secs"): (0, 300, True),
+    ("timers", "call_timeout_secs"): (30, 86400, True),
+    ("timers", "ul_inactivity_secs"): (1, 30, False),
+    ("timers", "periodic_registration_secs"): (60, 86400, True),
+    ("timers", "reconnect_delay_secs"): (1, 3600, False),
+    ("timers", "backhaul_hysteresis_secs"): (0, 300, True),
+    ("cell", "colour_code"): (0, 63, True),
+    ("cell", "location_area"): (1, 16383, False),
+    ("cell", "home_interval"): (1, 10000, False),
+}
+
+# ----------------------------------------------------------------- estado
+class State:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.terminals = {}            # issi -> dict
+        self.timeslots = {1: {"use": "MCCH"}, 2: None, 3: None, 4: None}
+        self.events = collections.deque(maxlen=300)
+        self.rawlog = collections.deque(maxlen=400)
+        self.activity = collections.deque([0] * 60, maxlen=60)  # llamadas/min
+        self.started = time.time()
+        self.calls_today = 0
+        self.sds_today = 0
+        self.subs = []                 # colas SSE
+        self.users = {}                # issi -> {callsign, name}
+        self.rf = {}                   # tx_visual / tx_quality / sdr_health del motor
+        self.link = "sin conectar"     # estado del enlace con el motor
+        self.link_ok = False
+        self.brew = None               # True/False según el motor, None = desconocido
+        self.calls = {}                # call_id -> (ts, gssi)
+
+    def live(self, ev):
+        """Envía al panel sin guardarlo en el historial (datos RF en tiempo real)."""
+        with self.lock: subs = list(self.subs)
+        for q in subs:
+            try: q.append(ev)
+            except Exception: pass
+
+    def emit(self, kind, **data):
+        ev = {"t": time.time(), "kind": kind, **data}
+        with self.lock:
+            self.events.appendleft(ev)
+            subs = list(self.subs)
+        if NX: NX.push(ev)
+        for q in subs:
+            try: q.append(ev)
+            except Exception: pass
+
+    def who(self, issi):
+        u = self.users.get(str(issi), {})
+        return u.get("callsign") or str(issi), u.get("name", "")
+
+    # --- acciones del parser
+    def register(self, issi, rssi=None):
+        cs, name = self.who(issi)
+        with self.lock:
+            t = self.terminals.setdefault(str(issi), {"issi": str(issi), "first": time.time()})
+            t.update(callsign=cs, name=name, last=time.time(), online=True)
+            if rssi is not None: t["rssi"] = rssi
+        self.emit("register", issi=str(issi), callsign=cs)
+
+    def deregister(self, issi):
+        with self.lock:
+            t = self.terminals.get(str(issi))
+            if t: t["online"] = False; t["last"] = time.time()
+        self.emit("deregister", issi=str(issi), callsign=self.who(issi)[0])
+
+    def call_start(self, issi, gssi, ts=None, source="rf"):
+        cs, _ = self.who(issi) if issi else ("Red", "")
+        with self.lock:
+            if ts is None:
+                ts = next((n for n in (2, 3, 4) if self.timeslots[n] is None), 2)
+            self.timeslots[ts] = {"use": "voz", "issi": str(issi or ""), "callsign": cs,
+                                  "gssi": str(gssi or "?"), "since": time.time(), "source": source}
+            self.calls_today += 1
+            self.activity[-1] += 1
+            if issi and str(issi) in self.terminals:
+                self.terminals[str(issi)]["last"] = time.time()
+        self.emit("call_start", issi=str(issi or ""), callsign=cs, gssi=str(gssi or "?"), ts=ts, source=source)
+
+    def call_end(self, gssi=None, issi=None):
+        with self.lock:
+            hit = None
+            for n in (2, 3, 4):
+                s = self.timeslots[n]
+                if s and (gssi is None or s["gssi"] in (str(gssi), "?")):
+                    hit = (n, s); self.timeslots[n] = None; break
+        if hit:
+            n, s = hit
+            self.emit("call_end", ts=n, callsign=s["callsign"], gssi=str(gssi or s["gssi"]),
+                      dur=round(time.time() - s["since"], 1), source=s["source"])
+
+    def sds(self, src, dst, text):
+        with self.lock: self.sds_today += 1
+        self.emit("sds", issi=str(src), callsign=self.who(src)[0], dst=str(dst), text=text)
+
+    def snapshot(self):
+        with self.lock:
+            now = time.time()
+            for t in self.terminals.values():
+                if t.get("online") and now - t.get("last", 0) > 1800:
+                    t["online"] = False
+            return {"terminals": sorted(self.terminals.values(), key=lambda x: -x.get("last", 0)),
+                    "timeslots": self.timeslots, "events": list(self.events)[:80],
+                    "activity": list(self.activity), "uptime": now - self.started,
+                    "calls_today": self.calls_today, "sds_today": self.sds_today}
+
+S = State()
+
+# --------------------------------------------------------------- config
+def load_json(path, default):
+    try:
+        with open(path) as f: return json.load(f)
+    except Exception: return default
+
+def deep_merge(base, over):
+    out = dict(base)
+    for k, v in over.items():
+        out[k] = deep_merge(base[k], v) if isinstance(v, dict) and isinstance(base.get(k), dict) else v
+    return out
+
+class Config:
+    def __init__(self, etc):
+        self.etc = etc
+        self.path = os.path.join(etc, "eastation.json")
+        self.data = deep_merge(DEFAULT_CFG, load_json(self.path, {}))
+        if not self.data["engine_dash"]["password"]:
+            import secrets
+            self.data["engine_dash"]["password"] = secrets.token_hex(16)
+            self._dirty = True
+        if not self.data["profiles"]:            # primer arranque: perfil desde la red actual
+            n = self.data["network"]
+            self.data["profiles"] = [{"id": "mi-core", "name": "Mi core",
+                **{k: n[k] for k in PROFILE_NET_KEYS}, "talkgroups": list(self.data["talkgroups"])}]
+            self.data["active_profile"] = "mi-core"
+
+    # ---- perfiles
+    def profile(self, pid):
+        return next((p for p in self.data["profiles"] if p["id"] == pid), None)
+
+    def upsert_profile(self, p):
+        p = dict(p)
+        name = (p.get("name") or "").strip()
+        if not name or not (p.get("core_host") or "").strip():
+            raise ValueError("El perfil necesita nombre y servidor")
+        pid = p.get("id") or re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "perfil"
+        old = self.profile(pid)
+        if not p.get("id"):                      # nuevo: id único
+            base, i = pid, 2
+            while self.profile(pid): pid = f"{base}-{i}"; i += 1
+            old = None
+        if p.get("core_pass") == MASK: p["core_pass"] = old.get("core_pass", "") if old else ""
+        clean = {"id": pid, "name": name}
+        for k in PROFILE_NET_KEYS:
+            v = p.get(k, (old or {}).get(k, self.data["network"][k]))
+            if k in ("mcc", "mnc", "core_port"): clean[k] = int(v)
+            elif k == "core_tls": clean[k] = v in (True, "true", "1", 1, "on")
+            else: clean[k] = str(v).strip()
+        tgs = p.get("talkgroups", (old or {}).get("talkgroups", []))
+        clean["talkgroups"] = [int(t) for t in tgs if str(t).strip().isdigit()]
+        # temporizadores propios del perfil (vacío = usar el común)
+        ptm = p.get("timers", (old or {}).get("timers", {})) or {}
+        clean["timers"] = {}
+        for k, v in ptm.items():
+            if k not in self.data["timers"] or v in (None, ""): continue
+            if k in TIMER_BOOL: clean["timers"][k] = v in (True, "true", "1", 1)
+            else:
+                e = check_range("timers", k, v)
+                if e: raise ValueError(e)
+                clean["timers"][k] = int(v)
+        if old: self.data["profiles"][self.data["profiles"].index(old)] = clean
+        else: self.data["profiles"].append(clean)
+        return clean
+
+    def delete_profile(self, pid):
+        if pid == self.data["active_profile"]:
+            raise ValueError("No puedes borrar el perfil activo")
+        self.data["profiles"] = [p for p in self.data["profiles"] if p["id"] != pid]
+
+    def activate_profile(self, pid):
+        p = self.profile(pid)
+        if not p: raise ValueError("Perfil no encontrado")
+        for k in PROFILE_NET_KEYS: self.data["network"][k] = p[k]
+        if p.get("talkgroups"): self.data["talkgroups"] = list(p["talkgroups"])
+        self.data["active_profile"] = pid
+        return p
+
+    def save(self):
+        os.makedirs(self.etc, exist_ok=True)
+        tmp = self.path + ".tmp"
+        with open(tmp, "w") as f: json.dump(self.data, f, indent=2, ensure_ascii=False)
+        os.replace(tmp, self.path)
+
+    def public(self):
+        d = json.loads(json.dumps(self.data))
+        d["network"]["core_pass"] = MASK if d["network"].get("core_pass") else ""
+        for p in d["profiles"]:
+            p["core_pass"] = MASK if p.get("core_pass") else ""
+        d["web"] = {"admin_user": d["web"]["admin_user"]}
+        d.pop("engine_dash", None)
+        return d
+
+def _tv(v):
+    """Valor Python -> TOML."""
+    if isinstance(v, bool): return "true" if v else "false"
+    if isinstance(v, (int, float)): return repr(v)
+    if isinstance(v, (list, tuple)): return "[" + ", ".join(_tv(x) for x in v) + "]"
+    return json.dumps(str(v), ensure_ascii=False)
+
+TIMER_BOOL = ("release_group_on_same_speaker_retake",)
+
+def effective_timers(c):
+    """Temporizadores comunes + los que sobrescribe el perfil activo."""
+    tm = dict(c["timers"])
+    prof = next((p for p in c.get("profiles", []) if p["id"] == c.get("active_profile")), None)
+    if prof: tm.update({k: v for k, v in (prof.get("timers") or {}).items() if k in tm})
+    return tm
+
+def check_range(sec, key, v):
+    lo, hi, zero = RANGES[(sec, key)]
+    try: v = int(v)
+    except Exception: return f"{key}: no es un número"
+    if not ((zero and v == 0) or lo <= v <= hi):
+        return f"{key}: {v} fuera de rango ({'0 o ' if zero else ''}{lo}–{hi})"
+
+def validate(c):
+    errs = []
+    for p in c.get("profiles", []):
+        for k, v in (p.get("timers") or {}).items():
+            if ("timers", k) in RANGES:
+                e = check_range("timers", k, v)
+                if e: errs.append(f"Perfil «{p['name']}» · {e}")
+    eff = {"timers": effective_timers(c)}
+    for (sec, key), (lo, hi, zero) in RANGES.items():
+        v = (eff.get(sec) or c[sec]).get(key)
+        try: v = int(v)
+        except Exception: errs.append(f"{key}: no es un número"); continue
+        if not ((zero and v == 0) or lo <= v <= hi):
+            errs.append(f"{key}: {v} fuera de rango ({'0 o ' if zero else ''}{lo}–{hi})")
+    if c["cell"]["freq_offset"] not in (0, 6250, -6250, 12500):
+        errs.append("freq_offset debe ser 0, 6250, -6250 o 12500")
+    dl = int(c["rf"]["dl_freq_hz"])
+    if not 400_000_000 <= dl < 500_000_000: errs.append("La frecuencia DL debe estar en la banda de 400 MHz")
+    return errs
+
+def build_engine_toml(cfg):
+    """Genera el config.toml completo del motor (formato FlowStation/BlueStation 0.6)."""
+    c = cfg.data; rf, cell, net = c["rf"], c["cell"], c["network"]
+    tm = effective_timers(c)
+    dl = int(rf["dl_freq_hz"]); dx = int(rf["duplex_hz"]); ul = dl + dx
+    off = int(cell["freq_offset"])
+    main_carrier = int(round((dl - off - 400_000_000) / 25_000))
+    L = ["# Generado por EA Station " + VERSION + " - no editar a mano (usa el panel)",
+         'config_version = "0.6"', 'stack_mode = "Bs"', f'service_name = {_tv(c["engine"]["unit"].replace(".service", ""))}', "",
+         "[phy_io]", f'backend = {_tv("SoapySdr" if rf["enabled"] else "None")}', "",
+         "[phy_io.soapysdr]", f"tx_freq = {dl}", f"rx_freq = {ul}", f"ppm_err = {float(rf['ppm_err'])}"]
+    if int(rf.get("sample_rate") or 0) > 0: L.append(f"sample_rate = {int(rf['sample_rate'])}")
+    for k in ("device", "rx_antenna", "tx_antenna"):
+        if str(rf.get(k) or "").strip(): L.append(f"{k} = {_tv(rf[k].strip())}")
+    for k, v in (rf.get("gains") or {}).items():
+        if re.fullmatch(r"[rt]x_gain_[a-z0-9_]+", k): L.append(f"{k} = {float(v)}")
+    L += ["", "[net_info]", f"mcc = {int(net['mcc'])}", f"mnc = {int(net['mnc'])}", "",
+          "[cell_info]", f"freq_band = {int(cell['freq_band'])}", f"main_carrier = {main_carrier}"]
+    if abs(dx) == 5_000_000:
+        L.append("duplex_spacing = 4")
+    else:
+        L += [f"duplex_spacing = {int(cell['duplex_spacing'])}", f"custom_duplex_spacing = {abs(dx)}"]
+    L += [f"freq_offset = {off}", f"reverse_operation = {_tv(dx > 0)}",
+          f"location_area = {int(cell['location_area'])}", f"colour_code = {int(cell['colour_code'])}"]
+    if cell.get("timezone"): L.append(f"timezone = {_tv(cell['timezone'])}")
+    L += [f"local_ssi_ranges = {_tv(cell['local_ssi_ranges'])}",
+          f"system_wide_services = {_tv(bool(cell['system_wide_services']))}",
+          f"voice_service = {_tv(bool(cell['voice_service']))}", "# temporizadores"]
+    for k in ("hangtime_secs", "call_timeout_secs", "ul_inactivity_secs", "periodic_registration_secs"):
+        L.append(f"{k} = {int(tm[k])}")
+    L.append(f"release_group_on_same_speaker_retake = {_tv(bool(tm['release_group_on_same_speaker_retake']))}")
+    L.append("# servicios anunciados (SYSINFO)")
+    for k, v in cell["flags"].items(): L.append(f"{k} = {_tv(bool(v))}")
+    rs = cell["reselect"]
+    if rs.get("enabled"):
+        L += ["", "[cell_info.cell_reselect]"] + [f"{k} = {int(rs[k])}" for k in
+              ("slow_threshold_db", "fast_threshold_db", "slow_hysteresis_db", "fast_hysteresis_db")]
+    if str(cell.get("home_text") or "").strip():
+        L += ["", "[cell_info.home_mode_display]", "source_issi = 16777215",
+              f"interval_multiframes = {int(cell['home_interval'])}", "protocol_id = 220",
+              'text_coding_scheme = "LATIN"', f"text = {_tv(cell['home_text'].strip())}"]
+    # El motor de Bost FlowStation trae su propio panel: lo dejamos solo en local y en otro
+    # puerto para que no choque con el de EA Station (puerto 80).
+    ed = c["engine_dash"]
+    L += ["", "[dashboard]", "port = 0", f"https_port = {int(ed['port'])}", 'bind = "127.0.0.1"',
+          f"username = {_tv(ed['user'])}", f"password = {_tv(ed['password'])}"]
+    L += ["", "[security]", f"issi_whitelist = {_tv([int(x) for x in cell['issi_whitelist']])}"]
+    if net.get("core_host"):
+        user = str(net.get("core_user") or "")
+        L += ["", "[brew]", f"host = {_tv(net['core_host'])}", f"port = {int(net['core_port'])}",
+              f"tls = {_tv(bool(net.get('core_tls', True)))}",
+              f"username = {user if user.isdigit() else _tv(user)}", f"password = {_tv(net.get('core_pass', ''))}",
+              f"reconnect_delay_secs = {int(tm['reconnect_delay_secs'])}",
+              f"backhaul_hysteresis_secs = {int(tm['backhaul_hysteresis_secs'])}"]
+        for k, v in c["brew_features"].items(): L.append(f"{k} = {_tv(bool(v))}")
+    extra = (c["advanced"].get("extra_toml") or "").strip()
+    if extra: L += ["", "# ---- TOML extra (Ajustes > Avanzado)", extra]
+    return "\n".join(L) + "\n"
+
+def render_engine_config(cfg):
+    """Valida, genera y escribe el config del motor. Guarda .bak del anterior."""
+    errs = validate(cfg.data)
+    if errs: return False, "; ".join(errs)
+    out = build_engine_toml(cfg)
+    try:
+        import tomllib; tomllib.loads(out)          # comprobar que es TOML válido
+    except ImportError: pass
+    except Exception as e: return False, "TOML inválido (revisa el TOML extra): " + str(e)
+    dst = cfg.data["engine"]["output"]
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    if os.path.exists(dst): shutil.copy2(dst, dst + ".bak")
+    tmp = dst + ".tmp"
+    with open(tmp, "w") as f: f.write(out)
+    os.chmod(tmp, 0o600); os.replace(tmp, dst)
+    return True, dst
+
+def systemctl(action, unit):
+    try:
+        r = subprocess.run(["systemctl", action, unit], capture_output=True, text=True, timeout=20)
+        return r.returncode == 0, (r.stdout + r.stderr).strip()
+    except Exception as e:
+        return False, str(e)
+
+def engine_status(unit):
+    ok, out = systemctl("is-active", unit)
+    return out or ("active" if ok else "unknown")
+
+# ------------------------------------------------------------ sistema
+_cpu_prev = None
+def sysinfo():
+    global _cpu_prev
+    info = {"version": VERSION}
+    try:
+        with open("/sys/class/thermal/thermal_zone0/temp") as f: info["temp_c"] = int(f.read()) / 1000
+    except Exception: info["temp_c"] = None
+    try:
+        with open("/proc/stat") as f: p = [int(x) for x in f.readline().split()[1:]]
+        idle, total = p[3] + p[4], sum(p)
+        if _cpu_prev:
+            di, dt = idle - _cpu_prev[0], total - _cpu_prev[1]
+            info["cpu_pct"] = round(100 * (1 - di / dt), 1) if dt else 0
+        _cpu_prev = (idle, total)
+    except Exception: pass
+    try:
+        m = {}
+        with open("/proc/meminfo") as f:
+            for line in f:
+                k, v = line.split(":"); m[k] = int(v.split()[0])
+        info["mem_pct"] = round(100 * (1 - m["MemAvailable"] / m["MemTotal"]), 1)
+    except Exception: pass
+    try:
+        du = shutil.disk_usage("/"); info["disk_pct"] = round(100 * du.used / du.total, 1)
+    except Exception: pass
+    try:
+        info["ip"] = subprocess.run(["hostname", "-I"], capture_output=True, text=True,
+                                    timeout=3).stdout.split()
+    except Exception: info["ip"] = []
+    try:
+        with open("/proc/device-tree/model") as f: info["model"] = f.read().strip("\x00")
+    except Exception: info["model"] = os.uname().machine
+    info["hostname"] = os.uname().nodename
+    return info
+
+# -------------------------------------------------------- parser de log
+class LogParser:
+    """Patrones en /etc/eastation/patterns.json. Cada patrón tiene una
+    acción y grupos con nombre (issi, gssi, ts, rssi, dst, text)."""
+    def __init__(self, path):
+        self.rules = []
+        for r in load_json(path, {}).get("rules", []):
+            try: self.rules.append((re.compile(r["re"]), r["action"]))
+            except re.error as e: print("patrón inválido", r, e)
+
+    def feed(self, line):
+        S.rawlog.append(line)
+        if S.link_ok: return            # el enlace con el motor ya da los eventos exactos
+        for rx, action in self.rules:
+            m = rx.search(line)
+            if not m: continue
+            g = {k: v for k, v in m.groupdict().items() if v is not None}
+            if action == "register": S.register(g.get("issi"), g.get("rssi"))
+            elif action == "deregister": S.deregister(g.get("issi"))
+            elif action == "call_start": S.call_start(g.get("issi"), g.get("gssi"),
+                                                      int(g["ts"]) if "ts" in g else None, "rf")
+            elif action == "net_call_start": S.call_start(g.get("issi"), g.get("gssi"),
+                                                          int(g["ts"]) if "ts" in g else None, "red")
+            elif action == "call_end": S.call_end(g.get("gssi"), g.get("issi"))
+            elif action == "sds": S.sds(g.get("issi", "?"), g.get("dst", "?"), g.get("text", ""))
+            elif action == "engine_up": S.emit("engine", state="up")
+            elif action == "engine_error": S.emit("engine", state="error", text=line[-160:])
+            return
+
+def follow_journal(unit, parser):
+    while True:
+        try:
+            p = subprocess.Popen(["journalctl", "-u", unit, "-f", "-n", "50", "-o", "cat"],
+                                 stdout=subprocess.PIPE, text=True, bufsize=1)
+            for line in p.stdout: parser.feed(line.rstrip())
+        except Exception as e:
+            print("journal:", e)
+        time.sleep(3)
+
+def activity_ticker():
+    while True:
+        time.sleep(60)
+        with S.lock: S.activity.append(0)
+
+# ------------------------------------------------------- enlace con el motor
+class EngineLink:
+    """Cliente WebSocket (solo librería estándar) del panel interno de bluestation-bs.
+    Da eventos exactos (registros, llamadas, SDS, RSSI, Brew) y los datos RF en directo."""
+    def __init__(self, cfg):
+        self.cfg = cfg; self.last_visual = 0
+        threading.Thread(target=self.loop, daemon=True).start()
+
+    def ctx(self):
+        import ssl
+        c = ssl.create_default_context(); c.check_hostname = False; c.verify_mode = ssl.CERT_NONE
+        return c        # certificado autofirmado del motor; la conexión no sale de la Pi
+
+    def login(self):
+        import http.client
+        ed = self.cfg.data["engine_dash"]
+        h = http.client.HTTPSConnection("127.0.0.1", int(ed["port"]), context=self.ctx(), timeout=5)
+        h.request("POST", "/api/login", json.dumps({"user": ed["user"], "password": ed["password"]}),
+                  {"Content-Type": "application/json"})
+        r = h.getresponse(); r.read()
+        if r.status != 200: raise RuntimeError(f"login del motor: HTTP {r.status}")
+        for k, v in r.getheaders():
+            if k.lower() == "set-cookie" and v.startswith("fs_session="): return v.split(";")[0]
+        raise RuntimeError("el motor no devolvió sesión")
+
+    def connect(self, cookie):
+        import socket
+        ed = self.cfg.data["engine_dash"]
+        raw = socket.create_connection(("127.0.0.1", int(ed["port"])), timeout=15)
+        sk = self.ctx().wrap_socket(raw, server_hostname="127.0.0.1")
+        key = base64.b64encode(os.urandom(16)).decode()
+        sk.sendall((f"GET /ws HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                    f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\nCookie: {cookie}\r\n\r\n").encode())
+        buf = b""
+        while b"\r\n\r\n" not in buf:
+            d = sk.recv(4096)
+            if not d: raise RuntimeError("el motor cerró la conexión")
+            buf += d
+        head, rest = buf.split(b"\r\n\r\n", 1)
+        if b" 101 " not in head.split(b"\r\n")[0]: raise RuntimeError("WebSocket rechazado: " + head.split(b"\r\n")[0].decode())
+        return sk, rest
+
+    @staticmethod
+    def send_frame(sk, op, payload=b""):
+        mask = os.urandom(4); n = len(payload)
+        hdr = bytes([0x80 | op]) + (bytes([0x80 | n]) if n < 126 else bytes([0xFE]) + n.to_bytes(2, "big"))
+        sk.sendall(hdr + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(payload)))
+
+    def frames(self, sk, buf):
+        msg = b""
+        while True:
+            while len(buf) < 2:
+                d = sk.recv(65536)
+                if not d: return
+                buf += d
+            b0, b1 = buf[0], buf[1]; op = b0 & 0x0F; n = b1 & 0x7F; i = 2
+            if n == 126: need = 4
+            elif n == 127: need = 10
+            else: need = 2
+            while len(buf) < need:
+                d = sk.recv(65536)
+                if not d: return
+                buf += d
+            if n == 126: n = int.from_bytes(buf[2:4], "big"); i = 4
+            elif n == 127: n = int.from_bytes(buf[2:10], "big"); i = 10
+            if b1 & 0x80: i += 4                       # el servidor no debería enmascarar
+            while len(buf) < i + n:
+                d = sk.recv(max(65536, i + n - len(buf)))
+                if not d: return
+                buf += d
+            payload, buf = buf[i:i + n], buf[i + n:]
+            if op == 0x9: self.send_frame(sk, 0xA, payload); continue
+            if op == 0x8: return
+            if op in (0x1, 0x0, 0x2):
+                msg += payload
+                if b0 & 0x80:
+                    yield msg; msg = b""
+
+    def loop(self):
+        while True:
+            try:
+                S.link = "conectando"; cookie = self.login()
+                sk, rest = self.connect(cookie); sk.settimeout(60)
+                S.link = "conectado"; S.link_ok = True
+                S.emit("engine", state="enlace", text="Conectado al motor: eventos y RF en directo")
+                for m in self.frames(sk, rest):
+                    try: self.handle(json.loads(m))
+                    except Exception as e: print("motor:", e)
+                raise RuntimeError("conexión cerrada")
+            except Exception as e:
+                was = S.link_ok; S.link_ok = False; S.link = "sin conexión: " + str(e)[:80]
+                if was: S.emit("engine", state="enlace", text="Perdida la conexión con el motor")
+                time.sleep(5)
+
+    def handle(self, m):
+        t = m.get("type")
+        if t in ("tx_visual", "tx_quality", "sdr_health"):
+            S.rf[t] = m; S.rf[t]["_t"] = time.time()
+            if t == "tx_visual":
+                if time.time() - self.last_visual < 0.2: return
+                self.last_visual = time.time()
+            S.live({"kind": "rf", **m}); return
+        if t == "snapshot":
+            for k, src in (("tx_visual", "last_tx_visual"), ("tx_quality", "last_tx_quality"), ("sdr_health", "last_sdr_health")):
+                if m.get(src): S.rf[k] = dict(m[src], type=k, _t=time.time())
+            if m.get("brew_online") is not None: S.brew = bool(m["brew_online"])
+            return
+        if t == "ms_registered": S.register(m["issi"])
+        elif t == "ms_deregistered": S.deregister(m["issi"])
+        elif t == "ms_rssi":
+            with S.lock:
+                tt = S.terminals.get(str(m["issi"]))
+                if tt: tt["rssi_dbfs"] = round(float(m["rssi_dbfs"]), 1); tt["last"] = time.time()
+        elif t == "call_started":
+            ts = int(m.get("ts") or 0); ts = ts if ts in (2, 3, 4) else None
+            issi = m.get("caller_issi") or None
+            src = "rf" if issi and S.terminals.get(str(issi), {}).get("online") else "red"
+            S.call_start(issi, m.get("gssi"), ts, src)
+            with S.lock:
+                n = next((k for k, v in S.timeslots.items() if v and v.get("gssi") == str(m.get("gssi"))), None)
+                S.calls[m.get("call_id")] = (n, str(m.get("gssi")))
+        elif t == "speaker_changed":
+            info = S.calls.get(m.get("call_id"))
+            if info and info[0]:
+                issi = str(m.get("speaker_issi")); cs, _ = S.who(issi)
+                with S.lock:
+                    slot = S.timeslots.get(info[0])
+                    if slot: slot.update(issi=issi, callsign=cs,
+                                         source="rf" if S.terminals.get(issi, {}).get("online") else "red")
+                S.emit("speaker", issi=issi, callsign=cs, gssi=info[1], ts=info[0])
+        elif t == "call_ended":
+            info = S.calls.pop(m.get("call_id"), None)
+            S.call_end(info[1] if info else None)
+        elif t == "sds_log":
+            S.sds(m.get("source_issi"), m.get("dest_issi"), m.get("text") or "")
+        elif t == "emergency_added":
+            issi = str(m.get("issi")); S.emit("emergency", issi=issi, callsign=S.who(issi)[0], dst=str(m.get("dest_ssi", "")))
+        elif t == "emergency_removed":
+            issi = str(m.get("issi")); S.emit("emergency_end", issi=issi, callsign=S.who(issi)[0])
+        elif t == "brew_status":
+            S.brew = bool(m.get("connected"))
+            S.emit("engine", state="brew", text="Core Brew conectado" if S.brew else "Core Brew desconectado")
+
+# ----------------------------------------------------------------- demo
+DEMO_USERS = {"1000001": ("EA0DM1", "Operador 1"), "1000002": ("EA0DM2", "Operador 2"),
+              "1000003": ("EA0DM3", "Operador 3"), "1000004": ("EA0DM4", "Operador 4"),
+              "1000005": ("EA0DM5", "Operador 5"), "1000006": ("EA0DM6", "Operador 6")}
+
+def demo_rf():
+    import math
+    S.link = "demo"; S.brew = True
+    while True:
+        sr = 600000; n = 512; spec = []
+        for k in range(n):
+            f = (k - n / 2) * sr / n
+            v = -95 + random.uniform(-4, 4) + 75 * math.exp(-(f / 9000) ** 2)
+            spec.append(int(v * 10))
+        iq = []
+        for _ in range(160):
+            a = random.randrange(8) * math.pi / 4 + random.gauss(0, 0.09); r = 1 + random.gauss(0, 0.06)
+            iq += [int(12000 * r * math.cos(a)), int(12000 * r * math.sin(a))]
+        S.rf["tx_visual"] = {"type": "tx_visual", "sample_rate": sr, "center_freq_hz": 438000000.0,
+                             "carriers": [[1520, 0.0]], "constellation_carrier": [1520, 0.0],
+                             "rms_dbfs": -12.0 + random.uniform(-.3, .3), "peak_dbfs": -9.3 + random.uniform(-.3, .3),
+                             "spectrum_db_tenths": spec, "constellation_iq": iq, "_t": time.time()}
+        S.live({"kind": "rf", **S.rf["tx_visual"]})
+        if int(time.time() * 4) % 4 == 0:
+            S.rf["tx_quality"] = {"type": "tx_quality", "papr_db": 2.8 + random.uniform(-.2, .2), "evm_pct": 10.7 + random.uniform(-1, 1.5),
+                                  "evm_carrier": [1520, 0.0], "dc_offset_i": 0.012, "dc_offset_q": -0.008,
+                                  "iq_amplitude_imbalance_db": 0.15, "iq_phase_imbalance_deg": 0.8,
+                                  "carrier_leakage_db": -21 + random.uniform(-1.5, 1.5), "occupied_bandwidth_hz": 23400 + random.uniform(-500, 500), "_t": time.time()}
+            S.rf["sdr_health"] = {"type": "sdr_health", "temperature_c": None, "tx_gains": [["DAC", 9.0], ["MIXER", 30.0]],
+                                  "rx_gains": [["LNA", 42.0], ["PGA", 16.0]], "_t": time.time()}
+            S.live({"kind": "rf", **S.rf["tx_quality"]}); S.live({"kind": "rf", **S.rf["sdr_health"]})
+        time.sleep(0.25)
+
+def demo_loop(cfg):
+    for issi, (cs, n) in DEMO_USERS.items(): S.users[issi] = {"callsign": cs, "name": n}
+    for issi in list(DEMO_USERS)[:4]: S.register(issi, -60 - random.randint(0, 40))
+    tgs = cfg.data["talkgroups"]
+    while True:
+        time.sleep(random.uniform(3, 8))
+        r = random.random()
+        if r < 0.55:
+            issi = random.choice(list(DEMO_USERS))
+            S.call_start(issi, random.choice(tgs), source=random.choice(["rf", "rf", "red"]))
+            time.sleep(random.uniform(2, 9)); S.call_end()
+        elif r < 0.75:
+            S.register(random.choice(list(DEMO_USERS)), -55 - random.randint(0, 50))
+        elif r < 0.85:
+            S.sds(random.choice(list(DEMO_USERS)), "214", random.choice(
+                ["Buenas desde Mi ciudad", "Probando EA Station", "73!", "¿Me copias?"]))
+        elif r < 0.9:
+            S.deregister(random.choice(list(DEMO_USERS)))
+
+# --------------------------------------------------------------- Nextion
+NX = None
+
+class Nextion:
+    """Pantalla Nextion por puerto serie (texto + 0xFF 0xFF 0xFF).
+    Estados: reposo -> voz -> post-voz (N s) -> reposo · SDS (N s) · emergencia (prioridad, N s)."""
+    def __init__(self, cfg):
+        self.cfg = cfg; self.q = collections.deque(maxlen=200); self.fd = None; self.ev = threading.Event()
+        self.status = "apagada"; self.page = None
+        self.state = "idle"; self.until = 0; self.last_idle = 0; self.last_tick = 0
+        self.call = {}; self.calls = 0; self.emerg = {}
+        self.hist = collections.deque(maxlen=10)       # historial de voz (más reciente primero)
+        threading.Thread(target=self.loop, daemon=True).start()
+
+    @property
+    def c(self): return deep_merge(NEXTION_EA8DLF, self.cfg.data.get("nextion", {}))
+
+    def push(self, ev):
+        if self.c["enabled"]: self.q.append(ev); self.ev.set()
+
+    def open(self):
+        import termios
+        speeds = {9600: termios.B9600, 19200: termios.B19200, 38400: termios.B38400,
+                  57600: termios.B57600, 115200: termios.B115200}
+        fd = os.open(self.c["port"], os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+        a = termios.tcgetattr(fd); sp = speeds.get(int(self.c["baud"]), termios.B9600)
+        a[0] = 0; a[1] = 0; a[2] = termios.CS8 | termios.CREAD | termios.CLOCAL; a[3] = 0; a[4] = a[5] = sp
+        termios.tcsetattr(fd, termios.TCSANOW, a)
+        return fd
+
+    def close(self):
+        if self.fd is not None:
+            try: os.close(self.fd)
+            except Exception: pass
+        self.fd = None; self.page = None
+
+    def reload(self):
+        self.close(); self.last_idle = 0; self.state = "idle"; self.ev.set()
+
+    def send(self, cmds, extra=None):
+        vals = {k: str(v).replace('"', "'") for k, v in self.vars().items()}
+        vals.update({k: str(v).replace('"', "'") for k, v in (extra or {}).items()})
+        out = []; enc = self.c.get("encoding") or "latin-1"
+        for cmd in cmds:
+            try: line = cmd.format_map(_SafeVars(vals)).strip()
+            except (ValueError, IndexError, KeyError): line = cmd.strip()
+            if not line: continue
+            if line.startswith("page "):
+                if line == self.page: continue          # no repetir la página (evita parpadeo)
+                self.page = line
+            out.append(line)
+            if self.fd is None: self.fd = self.open()
+            os.write(self.fd, line.encode(enc, "replace") + b"\xff\xff\xff")
+            time.sleep(0.008)
+        return out
+
+    def volt(self):
+        try:
+            o = subprocess.run(["vcgencmd", "measure_volts", "core"], capture_output=True, text=True, timeout=2).stdout
+            return o.strip().split("=")[1]
+        except Exception: return "---V"
+
+    def vars(self):
+        c = self.cfg.data; si = sysinfo(); now = time.localtime(); rf = c["rf"]
+        prof = next((p for p in c["profiles"] if p["id"] == c["active_profile"]), {})
+        dl = rf["dl_freq_hz"] / 1e6; ul = (rf["dl_freq_hz"] + rf["duplex_hz"]) / 1e6
+        v = {"station_callsign": c["station"]["callsign"], "station_name": c["station"]["name"],
+             "location": c["station"]["location"], "mcc": c["network"]["mcc"], "mnc": c["network"]["mnc"],
+             "profile": prof.get("name", ""), "ip": (si.get("ip") or [""])[0],
+             "temp": f'{si["temp_c"]:.1f}' if si.get("temp_c") is not None else "--", "volt": self.volt(),
+             "time": time.strftime("%H:%M", now), "time_s": time.strftime("%H:%M:%S", now),
+             "date": time.strftime("%d/%m/%Y", now), "freq_dl": f"{dl:.4f}", "freq_ul": f"{ul:.4f}",
+             "freq_line": f"DL {dl:.4f}  UL {ul:.4f} MHz",
+             "online": sum(1 for t in S.terminals.values() if t.get("online")), "calls_today": S.calls_today,
+             "elapsed": int(time.time() - self.call["since"]) if self.call.get("since") else 0}
+        h = list(self.hist)
+        for i in range(1, 6): v[f"log{i}"] = h[i - 1] if len(h) >= i else ""
+        v["hist1"], v["hist2"] = v["log1"], v["log2"]
+        return v
+
+    def ev_vars(self, ev):
+        issi = str(ev.get("issi", "")); u = S.users.get(issi, {}); cs = ev.get("callsign", "")
+        src = "RED" if ev.get("source") == "red" else "RF"
+        txt = str(ev.get("text", "")); n = int(self.c.get("sds_line_chars") or 30); lines = []
+        for w in txt.split():
+            if lines and len(lines[-1]) + 1 + len(w) <= n: lines[-1] += " " + w
+            else: lines.append(w[:n])
+        d = {"callsign": cs, "name": u.get("name", ""), "issi": issi, "gssi": ev.get("gssi", ""),
+             "ts": ev.get("ts", ""), "dur": ev.get("dur", ""), "source": src, "text": txt[:160],
+             "dst": ev.get("dst", ""), "pais": pais_de(cs), "region": u.get("region") or zona_de(cs),
+             "tipo": f"Grupo · {src}"}
+        for i in range(1, 6): d[f"sds{i}"] = lines[i - 1] if len(lines) >= i else ""
+        return d
+
+    def loop(self):
+        while True:
+            self.ev.wait(timeout=1); self.ev.clear()
+            c = self.c
+            if not c["enabled"]:
+                self.close(); self.status = "apagada"; continue
+            try:
+                now = time.time()
+                while self.q:
+                    ev = self.q.popleft(); k = ev["kind"]
+                    if k == "emergency":
+                        self.emerg = self.ev_vars(ev); self.state = "emergency"
+                        self.until = now + int(c["emergency_secs"]); self.send(c["on_emergency"], self.emerg)
+                    elif k == "emergency_end" and self.state == "emergency":
+                        self.until = 0
+                    elif k in ("call_start", "speaker"):
+                        if k == "call_start": self.calls += 1
+                        self.call = dict(self.ev_vars(ev), since=self.call.get("since") if k == "speaker" and self.call else now)
+                        if self.state != "emergency":
+                            self.state = "call"; self.send(c["on_call_start"], self.call)
+                    elif k == "call_end":
+                        self.calls = max(0, self.calls - 1)
+                        d = self.ev_vars(ev)
+                        self.hist.appendleft(f'{time.strftime("%H:%M")} {d["callsign"]} TG{d["gssi"]} {d["dur"]}s')
+                        if not self.calls:
+                            if self.state == "call":
+                                self.send(c["on_call_end"], dict(self.call, dur=d["dur"]))
+                                self.state = "post"; self.until = now + int(c["post_call_secs"])
+                            self.call = {}
+                    elif k == "sds" and self.state in ("idle", "post", "sds"):
+                        self.state = "sds"; self.until = now + int(c["sds_secs"]); self.send(c["on_sds"], self.ev_vars(ev))
+                    elif k == "register" and self.state == "idle":
+                        self.send(c["on_register"], self.ev_vars(ev))
+                if self.state in ("post", "sds", "emergency") and now >= self.until:
+                    self.state = "call" if self.calls else "idle"; self.last_idle = 0
+                    if self.state == "call": self.send(c["on_call_start"], self.call)
+                if self.state == "call" and now - self.last_tick >= 1:
+                    self.send(c["on_call_tick"], self.call); self.last_tick = now
+                if self.state == "idle" and now - self.last_idle >= int(c["refresh_secs"] or 5):
+                    self.send(c["on_idle"]); self.last_idle = now
+                self.status = "conectada en " + c["port"]
+            except Exception as e:
+                self.status = "error: " + str(e); self.close(); time.sleep(5)
+
+class _SafeVars(dict):
+    def __missing__(self, k): return "{" + k + "}"
+
+# ------------------------------------------------------------------ HTTP
+class Handler(BaseHTTPRequestHandler):
+    server_version = "EAStation/" + VERSION
+    cfg = None; web = None; demo = False; parser_path = None
+
+    def log_message(self, *a): pass
+
+    def _send(self, code, body, ctype="application/json"):
+        if not isinstance(body, (bytes, bytearray)):
+            body = json.dumps(body, ensure_ascii=False).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", ctype + ("; charset=utf-8" if "json" in ctype or "text" in ctype else ""))
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers(); self.wfile.write(body)
+
+    def _auth(self):
+        h = self.headers.get("Authorization", "")
+        if h.startswith("Basic "):
+            try:
+                u, p = base64.b64decode(h[6:]).decode().split(":", 1)
+                w = self.cfg.data["web"]
+                if u == w["admin_user"] and hashlib.sha256(p.encode()).hexdigest() == w["admin_pass_sha256"]:
+                    return True
+            except Exception: pass
+        self._send(401, {"error": "auth"}); return False
+
+    def _body(self):
+        n = int(self.headers.get("Content-Length", 0) or 0)
+        return json.loads(self.rfile.read(n) or b"{}") if n else {}
+
+    def do_GET(self):
+        u = urlparse(self.path); p = u.path
+        if p == "/api/state":
+            snap = S.snapshot()
+            snap["engine"] = "demo" if self.demo else engine_status(self.cfg.data["engine"]["unit"])
+            snap["system"] = sysinfo(); snap["config"] = self.cfg.public(); snap["demo"] = self.demo
+            snap["nextion"] = NX.status if NX else "apagada"
+            snap["link"] = S.link; snap["brew"] = S.brew
+            snap["rf"] = {k: v for k, v in S.rf.items() if k != "tx_visual"}
+            return self._send(200, snap)
+        if p == "/api/log":
+            n = int(parse_qs(u.query).get("n", ["200"])[0])
+            return self._send(200, {"lines": list(S.rawlog)[-n:]})
+        if p == "/api/events": return self._sse()
+        if p == "/api/engine-config":
+            if not self._auth(): return
+            txt = build_engine_toml(self.cfg)
+            txt = re.sub(r'(?m)^(password\s*=\s*).*$', r'\1"••••"', txt)
+            return self._send(200, txt.encode(), "text/plain")
+        # estáticos
+        rel = "index.html" if p in ("/", "") else p.lstrip("/")
+        f = os.path.realpath(os.path.join(self.web, rel))
+        if not f.startswith(os.path.realpath(self.web)) or not os.path.isfile(f):
+            return self._send(404, {"error": "not found"})
+        ct = {"html": "text/html", "js": "text/javascript", "css": "text/css", "svg": "image/svg+xml",
+              "png": "image/png", "json": "application/json"}.get(f.rsplit(".", 1)[-1], "application/octet-stream")
+        with open(f, "rb") as fh: self._send(200, fh.read(), ct)
+
+    def _sse(self):
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-cache"); self.send_header("X-Accel-Buffering", "no")
+        self.end_headers()
+        q = collections.deque(maxlen=200)
+        with S.lock: S.subs.append(q)
+        try:
+            last = time.time()
+            while True:
+                while q:
+                    self.wfile.write(("data: " + json.dumps(q.popleft(), ensure_ascii=False) + "\n\n").encode())
+                if time.time() - last > 15:
+                    self.wfile.write(b": ping\n\n"); last = time.time()
+                self.wfile.flush(); time.sleep(0.25)
+        except Exception: pass
+        finally:
+            with S.lock:
+                if q in S.subs: S.subs.remove(q)
+
+    def do_POST(self):
+        p = urlparse(self.path).path
+        if not self._auth(): return
+        unit = self.cfg.data["engine"]["unit"]
+        try: body = self._body()
+        except Exception: return self._send(400, {"error": "json"})
+        if p == "/api/login": return self._send(200, {"ok": True})
+        if p in ("/api/config", "/api/calibration"):
+            for k in ("web", "profiles", "active_profile", "engine_dash"): body.pop(k, None)
+            if p == "/api/calibration": body = {"rf": body}
+            if body.get("network", {}).get("core_pass") == MASK: body["network"].pop("core_pass")
+            apply = body.pop("apply", True)
+            new = deep_merge(self.cfg.data, body)
+            for sec in ("rf", "cell"):     # listas/dicts que se sustituyen enteros
+                for k in ("gains", "issi_whitelist", "local_ssi_ranges"):
+                    if k in body.get(sec, {}): new[sec][k] = body[sec][k]
+            for k in NX_EVENTS:
+                if k in body.get("nextion", {}): new["nextion"][k] = [str(x) for x in body["nextion"][k]][:40]
+            errs = validate(new)
+            if errs: return self._send(400, {"ok": False, "error": "; ".join(errs)})
+            self.cfg.data = new
+            if "nextion" in body:
+                if NX: NX.reload()
+                if set(body) == {"nextion"}:
+                    if not self.demo: self.cfg.save()
+                    return self._send(200, {"ok": True})
+            if self.demo: return self._send(200, {"ok": True, "msg": "demo: no se aplica"})
+            self.cfg.save(); ok, msg = render_engine_config(self.cfg)
+            if ok and apply: ok, msg = systemctl("restart", unit)
+            S.emit("config", text="Configuración aplicada" if ok else msg)
+            return self._send(200 if ok else 500, {"ok": ok, "msg": msg})
+        if p.startswith("/api/profiles/"):
+            act = p.rsplit("/", 1)[-1]
+            try:
+                if act == "save":
+                    prof = self.cfg.upsert_profile(body.get("profile", {}))
+                    if body.get("activate"): act, body = "activate", {"id": prof["id"]}
+                    else:
+                        if not self.demo: self.cfg.save()
+                        return self._send(200, {"ok": True, "id": prof["id"]})
+                if act == "delete":
+                    self.cfg.delete_profile(body.get("id"))
+                    if not self.demo: self.cfg.save()
+                    return self._send(200, {"ok": True})
+                if act == "activate":
+                    prof = self.cfg.activate_profile(body.get("id"))
+                    S.emit("config", text="Perfil activo: " + prof["name"])
+                    if self.demo: return self._send(200, {"ok": True, "msg": "demo"})
+                    self.cfg.save(); ok, msg = render_engine_config(self.cfg)
+                    if ok: ok, msg = systemctl("restart", unit)
+                    return self._send(200 if ok else 500, {"ok": ok, "msg": msg, "id": prof["id"]})
+            except ValueError as e:
+                return self._send(400, {"ok": False, "error": str(e)})
+            return self._send(404, {"error": "acción"})
+        if p == "/api/nextion/test":
+            if not NX: return self._send(500, {"ok": False, "error": "sin Nextion"})
+            try:
+                if body.get("event"):
+                    ev = {"kind": body["event"], "callsign": "EA0DM1", "issi": "1000001", "gssi": "214",
+                          "ts": 2, "source": "rf", "text": "Prueba de EA Station con un texto largo para ver varias lineas", "dst": "214", "dur": 4.2}
+                    if "on_" + body["event"] not in NX_EVENTS: return self._send(400, {"error": "evento"})
+                    sent = NX.send(NX.c["on_" + body["event"]], NX.ev_vars(ev))
+                    NX.state = "sds"; NX.until = time.time() + 15
+                else:
+                    sent = NX.send([str(x) for x in body.get("cmds", [])][:20])
+                return self._send(200, {"ok": True, "sent": sent})
+            except Exception as e:
+                NX.close(); return self._send(500, {"ok": False, "error": str(e)})
+        if p == "/api/password":
+            np = body.get("new", "")
+            if len(np) < 6: return self._send(400, {"error": "mínimo 6 caracteres"})
+            self.cfg.data["web"]["admin_pass_sha256"] = hashlib.sha256(np.encode()).hexdigest()
+            self.cfg.save(); return self._send(200, {"ok": True})
+        if p.startswith("/api/service/"):
+            act = p.rsplit("/", 1)[-1]
+            if act not in ("start", "stop", "restart"): return self._send(400, {"error": "acción"})
+            if self.demo: return self._send(200, {"ok": True, "msg": "demo"})
+            ok, msg = systemctl(act, unit); S.emit("engine", state=act, text=msg)
+            return self._send(200 if ok else 500, {"ok": ok, "msg": msg})
+        if p == "/api/reboot":
+            if not self.demo: subprocess.Popen(["systemctl", "reboot"])
+            return self._send(200, {"ok": True})
+        self._send(404, {"error": "not found"})
+
+def load_users(path):
+    try:
+        with open(path) as f:
+            for line in f:
+                parts = [x.strip() for x in line.split(",")]
+                if len(parts) >= 2 and parts[0].isdigit():
+                    S.users[parts[0]] = {"callsign": parts[1], "name": parts[2] if len(parts) > 2 else "",
+                                         "region": parts[3] if len(parts) > 3 else ""}
+    except FileNotFoundError: pass
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--etc", default=ETC)
+    ap.add_argument("--web", default="/opt/eastation/web")
+    ap.add_argument("--port", type=int, default=80)
+    ap.add_argument("--demo", action="store_true")
+    a = ap.parse_args()
+    cfg = Config(a.etc)
+    Handler.cfg, Handler.web, Handler.demo = cfg, a.web, a.demo
+    load_users(os.path.join(a.etc, "users.csv"))
+    global NX
+    NX = Nextion(cfg)
+    threading.Thread(target=activity_ticker, daemon=True).start()
+    if a.demo:
+        threading.Thread(target=demo_loop, args=(cfg,), daemon=True).start()
+        threading.Thread(target=demo_rf, daemon=True).start()
+    else:
+        if not os.path.exists(cfg.data["engine"]["output"]):   # primer arranque de la imagen
+            print("generando config del motor:", render_engine_config(cfg))
+        if getattr(cfg, "_dirty", False):          # credenciales internas nuevas -> aplicar al motor
+            cfg.save(); render_engine_config(cfg); systemctl("try-restart", cfg.data["engine"]["unit"])
+        EngineLink(cfg)
+        parser = LogParser(os.path.join(a.etc, "patterns.json"))
+        threading.Thread(target=follow_journal, args=(cfg.data["engine"]["journal_unit"], parser),
+                         daemon=True).start()
+    S.emit("engine", state="daemon", text="EA Station " + VERSION + " iniciado")
+    print(f"EA Station {VERSION} en :{a.port} {'(DEMO)' if a.demo else ''}")
+    ThreadingHTTPServer(("0.0.0.0", a.port), Handler).serve_forever()
+
+if __name__ == "__main__":
+    main()
