@@ -17,7 +17,7 @@ import threading, time, collections
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
 
-VERSION = "0.18.0"
+VERSION = "0.19.0"
 ETC = "/etc/eastation"
 MASK = "••••"
 PROFILE_NET_KEYS = ("mcc", "mnc", "core_host", "core_port", "core_tls", "core_user", "core_pass")
@@ -802,7 +802,7 @@ DEFAULT_CFG = {
              "reselect": {"enabled": False, "slow_threshold_db": 20, "fast_threshold_db": 10,
                           "slow_hysteresis_db": 10, "fast_hysteresis_db": 6},
              "home_text": "", "home_interval": 96,
-             "issi_whitelist": []},
+             "issi_whitelist": [], "issi_blocklist": []},
     # temporizadores (claves de [cell_info] y [brew])
     "timers": {"hangtime_secs": 5, "call_timeout_secs": 120, "ul_inactivity_secs": 3,
                "periodic_registration_secs": 3600,
@@ -1346,13 +1346,116 @@ def activity_ticker():
         time.sleep(60)
         with S.lock: S.activity.append(0)
 
+# ------------------------------------------------------------------ Wi-Fi
+def _nm_split(line):
+    """nmcli -t separa con ':' y escapa ':' y '\\' con '\\'."""
+    out, cur, esc = [], "", False
+    for ch in line:
+        if esc: cur += ch; esc = False
+        elif ch == "\\": esc = True
+        elif ch == ":": out.append(cur); cur = ""
+        else: cur += ch
+    out.append(cur); return out
+
+def _nm(args, timeout=30):
+    return _run(["nmcli"] + args, timeout)
+
+class WiFi:
+    def __init__(self): self.busy = ""; self.msg = ""; self.iface = "wlan0"
+
+    def status(self):
+        st = {"busy": self.busy, "msg": self.msg, "available": bool(shutil.which("nmcli"))}
+        if not st["available"]: return st
+        ok, out = _nm(["radio", "wifi"]); st["radio"] = out.strip() if ok else ""
+        ok, out = _nm(["-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device"])
+        st["devices"] = [dict(zip(("device", "type", "state", "connection"), _nm_split(l))) for l in out.splitlines() if l] if ok else []
+        w = next((d for d in st["devices"] if d.get("type") == "wifi"), None)
+        if w: self.iface = w["device"]
+        st["iface"] = self.iface if w else None
+        ok, out = _nm(["-t", "-f", "NAME,TYPE,AUTOCONNECT,DEVICE", "connection", "show"])
+        st["saved"] = [dict(zip(("name", "type", "auto", "device"), _nm_split(l))) for l in out.splitlines()
+                       if l and "wireless" in l] if ok else []
+        for d in st["devices"]:
+            try:
+                o = subprocess.run(["ip", "-4", "-o", "addr", "show", d["device"]], capture_output=True, text=True, timeout=3).stdout
+                d["ip"] = [x.split()[3] for x in o.splitlines()]
+            except Exception: d["ip"] = []
+        return st
+
+    def scan(self, rescan=True):
+        ok, out = _nm(["-t", "-f", "IN-USE,SSID,SIGNAL,SECURITY,CHAN", "device", "wifi", "list", "--rescan", "yes" if rescan else "no"], 45)
+        if not ok: return False, out[-160:], []
+        best = {}
+        for l in out.splitlines():
+            f = _nm_split(l)
+            if len(f) < 5 or not f[1]: continue
+            n = {"active": f[0] == "*", "ssid": f[1], "signal": int(f[2] or 0), "security": f[3], "chan": f[4]}
+            if n["ssid"] not in best or n["active"] or n["signal"] > best[n["ssid"]]["signal"] and not best[n["ssid"]]["active"]:
+                best[n["ssid"]] = n
+        return True, "", sorted(best.values(), key=lambda n: (not n["active"], -n["signal"]))
+
+    def connect(self, ssid, password="", hidden=False):
+        """En segundo plano: si falla, vuelve a la conexión de antes."""
+        if self.busy: return False, "ya hay una conexión en marcha"
+        def job():
+            self.busy = "conectando a " + ssid
+            prev = next((d.get("connection") for d in self.status().get("devices", [])
+                         if d.get("type") == "wifi" and d.get("state") == "connected"), None)
+            args = ["device", "wifi", "connect", ssid, "ifname", self.iface]
+            if password: args[4:4] = ["password", password]
+            if hidden: args += ["hidden", "yes"]
+            ok, out = _nm(args, 60)
+            if not ok and prev and prev != ssid:
+                _nm(["connection", "up", prev], 60)
+                self.msg = f"No se pudo conectar a «{ssid}» ({out[-120:]}); se ha vuelto a «{prev}»"
+            else:
+                self.msg = f"Conectado a «{ssid}»" if ok else f"No se pudo conectar a «{ssid}»: {out[-120:]}"
+            self.busy = ""; S.emit("config", text=self.msg)
+        threading.Thread(target=job, daemon=True).start()
+        return True, "Conectando… si estás entrando por esta Wi-Fi, la página dejará de responder un momento"
+
+    def forget(self, name):
+        ok, out = _nm(["connection", "delete", name])
+        return ok, f"Red «{name}» olvidada" if ok else out[-160:]
+
+    def radio_on(self, country="ES"):
+        if shutil.which("raspi-config"): _run(["raspi-config", "nonint", "do_wifi_country", country], 60)
+        _run(["rfkill", "unblock", "wifi"])
+        ok, out = _nm(["radio", "wifi", "on"])
+        return ok, "Wi-Fi activada" if ok else out[-160:]
+
+WIFI = WiFi()
+ENG = None
+
 # ------------------------------------------------------- enlace con el motor
 class EngineLink:
     """Cliente WebSocket (solo librería estándar) del panel interno de bluestation-bs.
     Da eventos exactos (registros, llamadas, SDS, RSSI, Brew) y los datos RF en directo."""
     def __init__(self, cfg):
-        self.cfg = cfg; self.last_visual = 0
+        self.cfg = cfg; self.last_visual = 0; self.sk = None; self.cookie = None; self.wlock = threading.Lock()
         threading.Thread(target=self.loop, daemon=True).start()
+
+    def command(self, obj):
+        """Manda una orden al motor por el WebSocket (SDS, kick…)."""
+        sk = self.sk
+        if not sk or not S.link_ok: return False, "el panel no está enlazado con el motor"
+        try:
+            with self.wlock: self.send_frame(sk, 0x1, json.dumps(obj).encode())
+            return True, "enviado"
+        except Exception as e: return False, "error enviando al motor: " + str(e)[:100]
+
+    def post(self, path, obj):
+        """POST autenticado al panel interno del motor (p. ej. lista blanca en caliente)."""
+        import http.client
+        ed = self.cfg.data["engine_dash"]
+        for _ in range(2):
+            if not self.cookie: self.cookie = self.login()
+            h = http.client.HTTPSConnection("127.0.0.1", int(ed["port"]), context=self.ctx(), timeout=8)
+            h.request("POST", path, json.dumps(obj), {"Content-Type": "application/json", "Cookie": self.cookie})
+            r = h.getresponse(); body = r.read().decode("utf-8", "replace")
+            if r.status == 401: self.cookie = None; continue
+            return r.status == 200, body[:160]
+        return False, "sin sesión con el motor"
 
     def ctx(self):
         import ssl
@@ -1427,8 +1530,8 @@ class EngineLink:
     def loop(self):
         while True:
             try:
-                S.link = "conectando"; cookie = self.login()
-                sk, rest = self.connect(cookie); sk.settimeout(60)
+                S.link = "conectando"; cookie = self.login(); self.cookie = cookie
+                sk, rest = self.connect(cookie); sk.settimeout(60); self.sk = sk
                 S.link = "conectado"; S.link_ok = True
                 S.emit("engine", state="enlace", text="Conectado al motor: eventos y RF en directo")
                 for m in self.frames(sk, rest):
@@ -1436,7 +1539,7 @@ class EngineLink:
                     except Exception as e: print("motor:", e)
                 raise RuntimeError("conexión cerrada")
             except Exception as e:
-                was = S.link_ok; S.link_ok = False; S.link = "sin conexión: " + str(e)[:80]
+                was = S.link_ok; S.link_ok = False; S.link = "sin conexión: " + str(e)[:80]; self.sk = None
                 if was: S.emit("engine", state="enlace", text="Perdida la conexión con el motor")
                 time.sleep(5)
 
@@ -1453,7 +1556,12 @@ class EngineLink:
                 if m.get(src): S.rf[k] = dict(m[src], type=k, _t=time.time())
             if m.get("brew_online") is not None: S.brew = bool(m["brew_online"])
             return
-        if t == "ms_registered": S.register(m["issi"])
+        if t == "ms_registered":
+            S.register(m["issi"])
+            if str(m["issi"]) in {str(x) for x in self.cfg.data["cell"].get("issi_blocklist", [])}:
+                self.command({"type": "kick", "issi": int(m["issi"])})
+                S.emit("alert", level="warn", what="block", issi=str(m["issi"]),
+                       text=f"Terminal bloqueado {S.who(m['issi'])[0]} intentó registrarse: expulsado")
         elif t == "ms_deregistered": S.deregister(m["issi"])
         elif t == "ms_rssi":
             with S.lock:
@@ -1733,6 +1841,23 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {"lines": list(S.rawlog)[-n:]})
         if p == "/api/events": return self._sse()
         if p == "/api/update": return self._send(200, UPD.info())
+        if p == "/api/wifi":
+            if not self._auth(): return
+            if self.demo:
+                return self._send(200, {"available": True, "radio": "enabled", "iface": "wlan0", "busy": "", "msg": "",
+                    "devices": [{"device": "wlan0", "type": "wifi", "state": "connected", "connection": "Casa", "ip": ["192.168.0.107/24"]},
+                                {"device": "eth0", "type": "ethernet", "state": "unavailable", "connection": "", "ip": []}],
+                    "saved": [{"name": "Casa", "type": "802-11-wireless", "auto": "yes", "device": "wlan0"},
+                              {"name": "Router 4G", "type": "802-11-wireless", "auto": "yes", "device": ""}],
+                    "networks": [{"active": True, "ssid": "Casa", "signal": 78, "security": "WPA2", "chan": "6"},
+                                 {"active": False, "ssid": "Router 4G", "signal": 64, "security": "WPA2", "chan": "11"},
+                                 {"active": False, "ssid": "MOVISTAR_1A2B", "signal": 41, "security": "WPA2 WPA3", "chan": "1"},
+                                 {"active": False, "ssid": "Invitados", "signal": 22, "security": "", "chan": "11"}]})
+            st = WIFI.status()
+            if st.get("available") and st.get("iface"):
+                ok, err, nets = WIFI.scan(parse_qs(u.query).get("rescan", ["0"])[0] == "1"); st["networks"] = nets
+                if not ok: st["scan_error"] = err
+            return self._send(200, st)
         if p == "/api/terminal":
             qs = parse_qs(u.query); issi = qs.get("issi", [""])[0]
             try: hours = max(1, min(720, int(qs.get("hours", ["24"])[0])))
@@ -1920,6 +2045,57 @@ class Handler(BaseHTTPRequestHandler):
             if not self.demo: self.cfg.save()
             with LH.lock: LH.prune()
             return self._send(200, {"ok": True})
+        if p == "/api/sds":
+            text = str(body.get("text", "")).strip()[:200]; dest = str(body.get("dest", "")).strip()
+            if not text or not dest.isdigit() or not (1 <= int(dest) <= 16777215):
+                return self._send(400, {"ok": False, "error": "pon destino (número) y texto"})
+            group = bool(body.get("group"))
+            if self.demo: ok, msg = True, "demo"
+            else: ok, msg = ENG.command({"type": "sds", "dest_issi": int(dest), "dest_is_group": group, "message": text}) if ENG else (False, "motor no enlazado")
+            if ok:
+                with S.lock: S.sds_today += 1
+                S.emit("sds", issi="", callsign="Panel", dst=("TG " if group else "") + dest, text=text, source="panel")
+            return self._send(200 if ok else 503, {"ok": ok, "msg": "SDS enviado" if ok else msg, "error": None if ok else msg})
+        if p == "/api/terminals/access":
+            issi = str(body.get("issi", "")); act = body.get("action")
+            if not issi.isdigit(): return self._send(400, {"ok": False, "error": "issi"})
+            if act == "kick":
+                if self.demo: return self._send(200, {"ok": True, "msg": "demo"})
+                ok, msg = ENG.command({"type": "kick", "issi": int(issi)}) if ENG else (False, "motor no enlazado")
+                return self._send(200 if ok else 503, {"ok": ok, "msg": "Terminal expulsado (puede volver a registrarse)" if ok else msg, "error": None if ok else msg})
+            cell = self.cfg.data["cell"]; wl = [int(x) for x in cell.get("issi_whitelist", [])]; bl = [int(x) for x in cell.get("issi_blocklist", [])]
+            n = int(issi)
+            if act == "allow": wl = sorted(set(wl) | {n}); bl = [x for x in bl if x != n]
+            elif act == "unallow": wl = [x for x in wl if x != n]
+            elif act == "block": bl = sorted(set(bl) | {n}); wl = [x for x in wl if x != n]
+            elif act == "unblock": bl = [x for x in bl if x != n]
+            else: return self._send(400, {"ok": False, "error": "acción"})
+            wl_changed = wl != [int(x) for x in cell.get("issi_whitelist", [])]
+            cell["issi_whitelist"] = wl; cell["issi_blocklist"] = bl
+            if self.demo: return self._send(200, {"ok": True, "msg": "demo"})
+            self.cfg.save(); render_engine_config(self.cfg)
+            msg = {"allow": "Añadido a permitidos", "unallow": "Quitado de permitidos",
+                   "block": "Bloqueado: se le expulsará cada vez que intente entrar", "unblock": "Desbloqueado"}[act]
+            if wl_changed:
+                ok2, m2 = (ENG.post("/api/whitelist", {"issi_whitelist": wl}) if ENG and S.link_ok else (False, ""))
+                if not ok2:                                      # sin enlace: aplicar reiniciando el motor
+                    ok3, m3 = systemctl("restart", self.cfg.data["engine"]["unit"]); msg += " (BTS reiniciada)" if ok3 else " (" + m3 + ")"
+            if act == "block" and ENG: ENG.command({"type": "kick", "issi": n})
+            S.emit("config", text=f"{S.who(issi)[0]}: {msg}")
+            return self._send(200, {"ok": True, "msg": msg})
+        if p.startswith("/api/wifi/"):
+            act = p.rsplit("/", 1)[-1]
+            if self.demo: return self._send(200, {"ok": True, "msg": "demo: no se cambia la red"})
+            if act == "connect":
+                ssid = str(body.get("ssid", "")).strip()
+                if not ssid or len(ssid) > 32: return self._send(400, {"ok": False, "error": "nombre de red no válido"})
+                pw = str(body.get("password", ""))
+                if pw and not (8 <= len(pw) <= 63): return self._send(400, {"ok": False, "error": "la clave Wi-Fi debe tener 8–63 caracteres"})
+                ok, msg = WIFI.connect(ssid, pw, bool(body.get("hidden")))
+            elif act == "forget": ok, msg = WIFI.forget(str(body.get("name", "")))
+            elif act == "radio": ok, msg = WIFI.radio_on(str(body.get("country", "ES"))[:2].upper())
+            else: return self._send(404, {"error": "acción"})
+            return self._send(200 if ok else 400, {"ok": ok, "msg": msg, "error": None if ok else msg})
         if p == "/api/terminals/forget":
             issi = str(body.get("issi", ""))
             if not issi.isdigit(): return self._send(400, {"ok": False, "error": "issi"})
@@ -2017,7 +2193,8 @@ def main():
         if ok and before is not None:
             with open(out) as f:
                 if f.read() != before: systemctl("try-restart", cfg.data["engine"]["unit"])
-        EngineLink(cfg)
+        global ENG
+        ENG = EngineLink(cfg)
         parser = LogParser(os.path.join(a.etc, "patterns.json"))
         threading.Thread(target=follow_journal, args=(cfg.data["engine"]["journal_unit"], parser),
                          daemon=True).start()

@@ -265,6 +265,7 @@ header.top{border-bottom-color:var(--edge)}
 .split i{display:block;height:100%}
 .chip.crit{color:#fff;background:var(--bad);border-color:var(--bad);animation:pulse 1.2s infinite}
 .chip.warn{color:#1a1000;background:var(--warn);border-color:var(--warn)}
+span.ok,b.ok{color:var(--ok)}span.warn{color:var(--warn)}b.crit,span.crit{color:var(--bad)}
 .hlst{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;font-size:13px}
 .hlst .k{color:var(--mut)}.hlst .ok{color:var(--ok)}.hlst .warn{color:var(--warn)}.hlst .crit{color:var(--bad);font-weight:700}
 .tline{width:100%;height:110px;display:block;margin-top:12px}
@@ -318,6 +319,7 @@ header.top{border-bottom-color:var(--edge)}
     <button data-v="nx"><i>▭</i>Pantalla Nextion</button>
     <div class="grp">Sistema</div>
     <button data-v="sys"><i>⚙</i>Sistema</button>
+    <button data-v="wifi"><i>⌔</i>Wi-Fi</button>
     <button data-v="upd"><i>⟳</i>Actualizar<span class="ndot" id="updDot" hidden></span></button>
   </nav>
   <div class="sfoot"><span class="chip demo" id="demoChip" hidden>MODO DEMO</span><div class="mono" id="sideVer">EA Station</div></div>
@@ -369,12 +371,29 @@ header.top{border-bottom-color:var(--edge)}
     <div class="grid g4" id="tmKpi"></div>
     <svg class="tline" id="tmChart" style="height:180px" preserveAspectRatio="none"></svg>
     <div class="hint" id="tmNote"></div>
-    <div class="btns"><button class="btn d" id="tmForget">Olvidar este terminal</button></div>
+    <div class="hint" id="tmAcc" style="margin-top:10px"></div>
+    <div class="btns">
+      <button class="btn" id="tmSds">Enviar SDS</button>
+      <button class="btn" id="tmKick">Expulsar ahora</button>
+      <button class="btn" id="tmAllow"></button>
+      <button class="btn d" id="tmBlock"></button>
+      <button class="btn d" id="tmForget">Olvidar este terminal</button>
+    </div>
   </div>
 </section>
 
 <!-- ACTIVIDAD -->
 <section class="view" id="v-act">
+  <div class="card" id="sdsCard" style="margin-bottom:14px"><h3>Enviar SDS</h3>
+    <div class="lhbar" style="margin-bottom:8px">
+      <span class="seg" id="sdsKind"><button data-g="0" class="on">A un terminal</button><button data-g="1">A un TG</button></span>
+      <input id="sdsDest" list="sdsList" placeholder="ISSI o TG" inputmode="numeric" style="width:180px">
+      <datalist id="sdsList"></datalist>
+      <span class="hint" id="sdsWho"></span>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap"><input id="sdsText" maxlength="200" placeholder="Texto del mensaje" style="flex:1;min-width:220px"><button class="btn p" id="sdsSend">Enviar</button></div>
+    <div class="hint" style="margin-top:6px"><span id="sdsCnt">0</span>/200 · Se envía desde la BTS (ISSI 9999)</div>
+  </div>
   <div class="grid g2">
     <div class="card"><h3>Registro de la estación <span class="r hint" style="margin-right:8px">la voz está en Last Heard</span><span class="r"><select id="evFilter" style="padding:4px 8px"><option value="">Todo</option><option value="reg">Altas y bajas</option><option value="sds">SDS</option><option value="alert">Avisos y emergencias</option><option value="sys">Sistema</option></select></span></h3><div class="list" id="evFull" style="max-height:640px"></div></div>
     <div class="card"><h3>Log del motor <span class="r"><button class="btn" id="logRefresh" style="padding:4px 10px">Actualizar</button></span></h3><pre class="log" id="rawlog">—</pre></div>
@@ -570,6 +589,30 @@ header.top{border-bottom-color:var(--edge)}
   </div>
 </section>
 
+<!-- WI-FI -->
+<section class="view" id="v-wifi">
+  <div class="grid g2">
+    <div class="card"><h3>Conexión actual</h3><div class="hlst" id="wfSt"><span class="k">Estado</span><span>Cargando…</span></div>
+      <div class="btns"><button class="btn" id="wfRadio" hidden>Activar Wi-Fi (país ES)</button></div>
+      <div class="hint" id="wfMsg" style="margin-top:8px"></div></div>
+    <div class="card"><h3>Redes guardadas</h3><div class="list" id="wfSaved"></div></div>
+  </div>
+  <div class="card" style="margin-top:14px"><h3>Redes disponibles <span class="r"><button class="btn" id="wfScan" style="padding:4px 10px">Buscar redes</button></span></h3>
+    <div class="list" id="wfList"><div class="hint">Pulsa «Buscar redes»</div></div>
+    <div id="wfJoin" class="bksum" hidden>
+      <b id="wfJoinT"></b>
+      <div class="form" style="margin-top:8px">
+        <label>Nombre de la red (SSID)<input id="wfSsid" spellcheck="false" maxlength="32"></label>
+        <label>Clave<input id="wfPass" type="password" autocomplete="new-password" maxlength="63"></label>
+      </div>
+      <label style="flex-direction:row;align-items:center;gap:8px;margin-top:8px"><input type="checkbox" id="wfHidden">Red oculta</label>
+      <div class="hint" style="margin-top:8px;color:var(--warn)">Si estás entrando al panel por la Wi-Fi, al cambiar de red perderás la conexión un momento. Búscala luego en la otra red (eastation.local) o por Tailscale. Si no conecta, vuelve sola a la red anterior.</div>
+      <div class="btns"><button class="btn p" id="wfGo">Conectar</button><button class="btn" id="wfCancel">Cancelar</button></div>
+    </div>
+    <div class="btns"><button class="btn" id="wfOther">Conectar a una red oculta…</button></div>
+  </div>
+</section>
+
 <!-- ACTUALIZAR -->
 <section class="view" id="v-upd">
   <div class="grid g2">
@@ -703,7 +746,9 @@ function go(v,push){const b=$(`#nav [data-v="${v}"]`);if(!b)return;
   $$('.view').forEach(x=>x.classList.toggle('on',x.id==='v-'+v));
   $('#vTitle').textContent=b.textContent.replace(/^\W+/,'').trim();document.body.classList.remove('nav-open');
   if(push!==false){try{history.replaceState(null,'','#'+v)}catch(e){}}
-  if(v==='act')loadLog();window.scrollTo(0,0)}
+  if(v==='act')loadLog();
+  const L={lh:lhLoad,st:stLoad,upd:upLoad,wifi:()=>wfLoad()}[v];if(L)setTimeout(L,0);   // datos de la pestaña al entrar (también desde enlaces #)
+  window.scrollTo(0,0)}
 $$('#nav [data-v]').forEach(b=>b.onclick=()=>go(b.dataset.v));
 $('#burger').onclick=()=>document.body.classList.toggle('nav-open');$('#scrim').onclick=()=>document.body.classList.remove('nav-open');
 window.addEventListener('hashchange',()=>go(location.hash.slice(1),false));
@@ -1124,8 +1169,7 @@ function lhIn(r){LHH.unshift(r);LHH.length=Math.min(LHH.length,8);if(ST)homeLh()
   if(!LHD.tgs.includes(r.gssi))LHD.tgs.push(r.gssi);lhRender()}
 $$('[data-lhm]').forEach(b=>b.onclick=()=>{LHU=b.dataset.lhm==='1';$$('[data-lhm]').forEach(x=>x.classList.toggle('on',x===b));lhLoad()});
 $('#lhTg').onchange=lhLoad;$('#lhSrc').onchange=lhLoad;$('#lhQ').oninput=()=>{clearTimeout(lhT);lhT=setTimeout(lhLoad,300)};
-$$('#nav [data-v="lh"]').forEach(b=>b.addEventListener('click',lhLoad));
-if(location.hash==='#lh')setTimeout(lhLoad,600);
+
 setInterval(()=>{if(!lhOn())return;$$('.lhlive').forEach(x=>x.textContent=(Date.now()/1000-x.dataset.s).toFixed(1)+' s')},250);
 $('#lhSave').onclick=async()=>{if(await post('api/lastheard/settings',{keep_days:+$('#lhDays').value||90}))lhLoad()};
 $('#lhClear').onclick=async()=>{if(confirmBox('¿Borrar todo el historial de Last Heard?')&&await post('api/lastheard/clear',{}))lhLoad()};
@@ -1133,15 +1177,17 @@ $('#lhClear').onclick=async()=>{if(confirmBox('¿Borrar todo el historial de Las
 /* ---------- terminales ---------- */
 let TM_MODE='all',TM_SEL=null,TM_H=24;
 const fmtDay=t=>t?fmtWhen(t):'—';
+function tmBadge(i){const c=(CFG||ST&&ST.config||{}).cell||{};
+  return (c.issi_blocklist||[]).map(String).includes(i)?' <span class="tagx" style="background:rgba(255,92,122,.18);color:var(--bad)">BLOQUEADO</span>':(c.issi_whitelist||[]).map(String).includes(i)?' <span class="tagx rf">PERMITIDO</span>':''}
 function termTable(){const q=$('#tmQ').value.trim().toLowerCase();
   const L=ST.terminals.filter(t=>(TM_MODE==='all'||t.online)&&(!q||[t.callsign,t.name,t.issi,t.city,t.country].join(' ').toLowerCase().includes(q)));
   $('#termTable').innerHTML=L.map(t=>`<tr data-issi="${esc(t.issi)}" class="${t.issi===TM_SEL?'sel':''}"><td><span class="dot ${t.online?'ok':''}" style="display:inline-block" title="${t.online?'conectado':'desconectado'}"></span></td>
-    <td>${flag(t)}<b>${esc(t.callsign)}</b><div class="hint mono" style="font-size:11px">${esc(t.issi)}</div></td><td class="wrap">${esc(t.name||'')}</td>
+    <td>${flag(t)}<b>${esc(t.callsign)}</b>${tmBadge(t.issi)}<div class="hint mono" style="font-size:11px">${esc(t.issi)}</div></td><td class="wrap">${esc(t.name||'')}</td>
     <td class="wrap hint">${esc([t.city,t.region,t.country].filter(Boolean).join(', '))}</td>
     <td>${t.online?bars(t.rssi):''} <span class="hint mono">${t.online?(t.rssi_dbfs!=null?t.rssi_dbfs+' dBFS':t.rssi!=null?t.rssi+' dBm':''):''}</span></td>
     <td class="hint">${fmtDay(t.first)}</td><td class="hint">${t.online?ago(t.last):fmtDay(t.last)}</td><td class="mono">${t.regs||0}</td></tr>`).join('')||'<tr><td colspan="8" class="hint">Ningún terminal</td></tr>';
   $$('#termTable tr[data-issi]').forEach(r=>r.onclick=()=>tmOpen(r.dataset.issi))}
-async function tmOpen(issi){TM_SEL=issi;termTable();const t=ST.terminals.find(x=>x.issi===issi)||{issi};
+async function tmOpen(issi){TM_SEL=issi;termTable();tmAccess();const t=ST.terminals.find(x=>x.issi===issi)||{issi};
   $('#tmDet').hidden=false;$('#tmDetT').innerHTML=`${flag(t)}${esc(t.callsign||issi)} <span class="hint" style="text-transform:none;letter-spacing:0">${esc(t.name||'')} · ISSI ${esc(issi)}</span>`;
   let d;if(DEMO){const now=Date.now()/1000,pts=Array.from({length:120},(_,i)=>[now-(120-i)*TM_H*30,+(-70+12*Math.sin(i/9)+Math.random()*5).toFixed(1)]);
     d={points:pts,min:Math.min(...pts.map(p=>p[1])),max:Math.max(...pts.map(p=>p[1])),avg:-70,kind:'dBFS',calls:12,seconds:96,last_call:now-600}}
@@ -1164,6 +1210,70 @@ $$('#tmH button').forEach(b=>b.onclick=()=>{TM_H=+b.dataset.h;$$('#tmH button').
 $('#tmQ').oninput=termTable;
 $('#tmForget').onclick=async()=>{if(!TM_SEL||!confirmBox('¿Olvidar este terminal y su historial de señal? (sus pases en Last Heard se quedan)'))return;
   if(await post('api/terminals/forget',{issi:TM_SEL})){TM_SEL=null;$('#tmDet').hidden=true;fetchState()}};
+
+/* ---------- SDS ---------- */
+let SDS_G=false;
+function sdsWho(){const v=$('#sdsDest').value.trim();if(SDS_G){$('#sdsWho').textContent=v?'TG '+v:'';return}
+  const t=ST&&ST.terminals.find(x=>x.issi===v);$('#sdsWho').innerHTML=t?flag(t)+esc(t.callsign+(t.name?' · '+t.name:''))+(t.online?'':' <span class="warn">(desconectado)</span>'):''}
+function sdsFill(){const o=SDS_G?(CFG&&CFG.talkgroups||[]).map(t=>`<option value="${t}">TG ${t}</option>`):(ST?ST.terminals:[]).filter(t=>t.online).map(t=>`<option value="${esc(t.issi)}">${esc(t.callsign)} ${esc(t.name||'')}</option>`);
+  $('#sdsList').innerHTML=o.join('')}
+$$('#sdsKind button').forEach(b=>b.onclick=()=>{SDS_G=b.dataset.g==='1';$$('#sdsKind button').forEach(x=>x.classList.toggle('on',x===b));$('#sdsDest').placeholder=SDS_G?'TG (p. ej. 214)':'ISSI';sdsFill();sdsWho()});
+$('#sdsDest').oninput=sdsWho;$('#sdsDest').onfocus=sdsFill;
+$('#sdsText').oninput=()=>$('#sdsCnt').textContent=$('#sdsText').value.length;
+$('#sdsText').onkeydown=e=>{if(e.key==='Enter')$('#sdsSend').click()};
+$('#sdsSend').onclick=async()=>{const d=$('#sdsDest').value.trim(),t=$('#sdsText').value.trim();if(!/^\d+$/.test(d)||!t){toast('Pon destino y texto');return}
+  if(await post('api/sds',{dest:d,group:SDS_G,text:t})){$('#sdsText').value='';$('#sdsCnt').textContent='0'}};
+function sdsTo(issi){go('act');SDS_G=false;$$('#sdsKind button').forEach(x=>x.classList.toggle('on',x.dataset.g==='0'));$('#sdsDest').value=issi;sdsWho();$('#sdsText').focus()}
+
+/* ---------- acceso de terminales ---------- */
+function tmAccess(){if(!TM_SEL||!CFG)return;const c=CFG.cell||{},wl=(c.issi_whitelist||[]).map(String),bl=(c.issi_blocklist||[]).map(String);
+  const al=wl.includes(TM_SEL),bk=bl.includes(TM_SEL),t=ST.terminals.find(x=>x.issi===TM_SEL)||{};
+  $('#tmAllow').textContent=al?'Quitar de permitidos':'Permitir';$('#tmBlock').textContent=bk?'Desbloquear':'Bloquear';
+  $('#tmKick').hidden=!t.online;
+  $('#tmAcc').innerHTML=(wl.length?`Red con lista de permitidos (${wl.length}): solo entran esos terminales. `:'Red abierta: puede entrar cualquier terminal. ')+
+    (bk?'<b class="crit">Este terminal está bloqueado</b>: se le expulsa cada vez que intenta entrar.':al?'<b class="ok">Este terminal está en permitidos.</b>':'')}
+async function tmAct(a){if(!TM_SEL)return;
+  if(a==='allow'&&!(CFG.cell.issi_whitelist||[]).length&&!confirmBox('Al permitir el primero, la red pasa a ser SOLO para permitidos: los demás terminales no podrán entrar. ¿Seguir?'))return;
+  if(a==='unallow'&&(CFG.cell.issi_whitelist||[]).length===1&&!confirmBox('Era el único permitido: la red volverá a quedar abierta a todos. ¿Seguir?'))return;
+  if(a==='block'&&!confirmBox('¿Bloquear este terminal? Se le expulsará cada vez que intente entrar.'))return;
+  if(await post('api/terminals/access',{issi:TM_SEL,action:a})){CFG=null;await fetchState();tmAccess();termTable()}}
+$('#tmSds').onclick=()=>TM_SEL&&sdsTo(TM_SEL);
+$('#tmKick').onclick=()=>{if(confirmBox('¿Expulsar este terminal ahora? Podrá volver a registrarse.'))tmAct('kick')};
+$('#tmAllow').onclick=()=>tmAct((CFG.cell.issi_whitelist||[]).map(String).includes(TM_SEL)?'unallow':'allow');
+$('#tmBlock').onclick=()=>tmAct((CFG.cell.issi_blocklist||[]).map(String).includes(TM_SEL)?'unblock':'block');
+
+/* ---------- Wi-Fi ---------- */
+let WF=null;
+const sigBars=p=>'<span class="bars">'+[4,7,10,14].map((h,i)=>`<i style="height:${h}px" class="${p>[0,30,55,75][i]?'on':''}"></i>`).join('')+'</span>';
+async function wfLoad(rescan){
+  if(!AUTH&&!DEMO){$('#wfSt').innerHTML='<span class="k">Estado</span><span>Inicia sesión para ver la red</span>';$('#login').classList.add('on');return}
+  if(rescan)$('#wfList').innerHTML='<div class="hint">Buscando redes…</div>';
+  try{const r=await fetch('api/wifi'+(rescan?'?rescan=1':''),{headers:AUTH?{'Authorization':'Basic '+AUTH}:{}});
+    if(r.status===401){AUTH=null;$('#login').classList.add('on');return}WF=await r.json()}catch(e){return}
+  const w=WF;if(!w.available){$('#wfSt').innerHTML='<span class="k">Estado</span><span>NetworkManager (nmcli) no está disponible</span>';return}
+  const wd=(w.devices||[]).find(d=>d.type==='wifi'),ed=(w.devices||[]).find(d=>d.type==='ethernet'),act=(w.networks||[]).find(n=>n.active);
+  const rows=[['Wi-Fi',w.radio==='enabled'?(wd&&wd.state==='connected'?`<span class="ok">Conectada a «${esc(wd.connection)}»</span>`:'<span class="warn">Sin conectar</span>'):'<span class="crit">Apagada</span>'],
+    ['Señal',act?sigBars(act.signal)+' '+act.signal+' %':'—'],['IP Wi-Fi',wd&&wd.ip&&wd.ip.length?esc(wd.ip.join(' ')):'—'],
+    ['Cable (Ethernet)',ed?(ed.state==='connected'?'<span class="ok">Conectado</span> '+esc((ed.ip||[]).join(' ')):'No conectado'):'—']];
+  if(w.busy)rows.push(['En marcha',esc(w.busy)+'…']);
+  $('#wfSt').innerHTML=rows.map(([k,v])=>`<span class="k">${k}</span><span>${v}</span>`).join('');
+  $('#wfRadio').hidden=w.radio==='enabled';$('#wfMsg').textContent=w.msg||w.scan_error||'';
+  $('#wfSaved').innerHTML=(w.saved||[]).map(c=>`<div class="row"><div class="main"><b>${esc(c.name)}</b><div class="sub">${c.device?'en uso':'guardada'} · conexión automática: ${c.auto==='yes'?'sí':'no'}</div></div><button class="btn d" style="padding:5px 10px" data-forget="${esc(c.name)}">Olvidar</button></div>`).join('')||'<div class="hint">Ninguna</div>';
+  $$('[data-forget]').forEach(b=>b.onclick=async()=>{const n=b.dataset.forget;if(confirmBox(`¿Olvidar la red «${n}»?`+(wd&&wd.connection===n?' Es la que estás usando: la Raspberry se desconectará.':''))&&await post('api/wifi/forget',{name:n}))wfLoad()});
+  const nets=w.networks||[];
+  $('#wfList').innerHTML=nets.map((n,i)=>`<div class="row"><div class="ico ${n.active?'reg':'sys'}">${n.security?'🔒':'◌'}</div><div class="main"><b>${esc(n.ssid)}</b><div class="sub">${n.security?esc(n.security):'abierta'} · canal ${esc(n.chan)}${n.active?' · <span class="ok">conectada</span>':''}</div></div>${sigBars(n.signal)}<span class="hint mono" style="width:40px;text-align:right">${n.signal}%</span>${n.active?'':`<button class="btn" style="padding:5px 12px" data-join="${i}">Conectar</button>`}</div>`).join('')||'<div class="hint">No se ven redes. Pulsa «Buscar redes».</div>';
+  $$('[data-join]').forEach(b=>b.onclick=()=>wfJoin(nets[+b.dataset.join]))}
+function wfJoin(n){const saved=n&&(WF.saved||[]).some(c=>c.name===n.ssid);$('#wfJoin').hidden=false;
+  $('#wfJoinT').textContent=n?'Conectar a «'+n.ssid+'»':'Conectar a una red oculta';
+  $('#wfSsid').value=n?n.ssid:'';$('#wfSsid').disabled=!!n;$('#wfHidden').checked=!n;$('#wfPass').value='';
+  $('#wfPass').placeholder=n&&!n.security?'(red abierta, sin clave)':saved?'(guardada: déjalo vacío para usar la clave guardada)':'';
+  $('#wfPass').disabled=!!(n&&!n.security);(n?$('#wfPass'):$('#wfSsid')).focus()}
+$('#wfScan').onclick=()=>wfLoad(true);$('#wfOther').onclick=()=>wfJoin(null);$('#wfCancel').onclick=()=>$('#wfJoin').hidden=true;
+$('#wfGo').onclick=async()=>{const ssid=$('#wfSsid').value.trim();if(!ssid){toast('Pon el nombre de la red');return}
+  if(!confirmBox(`¿Conectar la Raspberry a «${ssid}»?`))return;
+  if(await post('api/wifi/connect',{ssid,password:$('#wfPass').value,hidden:$('#wfHidden').checked})){$('#wfJoin').hidden=true;setTimeout(()=>wfLoad(),8000);setTimeout(()=>wfLoad(),20000)}};
+$('#wfRadio').onclick=async()=>{if(await post('api/wifi/radio',{country:'ES'}))setTimeout(()=>wfLoad(true),3000)};
+
 
 /* ---------- copia de seguridad ---------- */
 const BK_PARTS=[['station','Estación','indicativo, nombre, ubicación',1],['network','Red y perfiles','servidores Brew, claves, MCC/MNC, TG',1],
@@ -1235,8 +1345,7 @@ async function stLoad(){
       hours:H,days:[{day:new Date().toISOString().slice(0,10),count:rows.length}]});return}
   try{stRender(await(await fetch('api/stats?period='+STP)).json())}catch(e){}}
 $$('#stPer button').forEach(b=>b.onclick=()=>{STP=b.dataset.p;$$('#stPer button').forEach(x=>x.classList.toggle('on',x===b));stLoad()});
-$$('#nav [data-v="st"]').forEach(b=>b.addEventListener('click',stLoad));
-if(location.hash==='#st')setTimeout(stLoad,600);
+
 setInterval(()=>{if($('#v-st').classList.contains('on'))stLoad()},60000);
 
 /* ---------- actualizar ---------- */
@@ -1270,8 +1379,7 @@ $('#upBack').onclick=async()=>{if(!confirmBox('¿Volver a la versión anterior?'
   if(j){toast(j.ok?j.msg:'Error: '+(j.msg||j.error));if(j.ok)upWait(old)}};
 $('#upSave').onclick=async()=>{const j=await upPost('settings',{repo:$('#upRepo').value.trim(),branch:$('#upBranch').value.trim()||'main',auto_check:$('#upAuto').checked});
   if(j){toast(j.ok?'Guardado ✓':'Error: '+(j.error||''));upLoad()}};
-$$('#nav [data-v="upd"]').forEach(b=>b.addEventListener('click',upLoad));
-if(location.hash==='#upd')setTimeout(upLoad,500);
+
 const ridBody=()=>({enabled:$('#ridEn').checked,url:$('#ridUrl').value.trim(),refresh_hours:+$('#ridH').value||24});
 $('#ridSave').onclick=()=>post('api/radioid',ridBody());
 $('#ridUpd').onclick=async()=>{if(await post('api/radioid',{...ridBody(),update:true}))setTimeout(fetchState,1500)};
