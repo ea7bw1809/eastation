@@ -55,6 +55,15 @@ En **Sistema → Copia de seguridad**:
 - **Importar** muestra de qué estación es la copia (indicativo, versión, fecha, frecuencia, perfiles) y deja elegir qué apartados traer: estación, red y perfiles, radio, celda y temporizadores, Nextion, otros ajustes, contraseña del panel, usuarios y patrones. Para otra Raspberry con otro SXceiver, desmarca **Radio** (PPM y ganancias cambian).
 - Antes de importar valida los valores y guarda `eastation.json.antes-de-importar` y `.bak` de los ficheros sustituidos.
 
+### Tarjeta SD y watchdog
+En **Sistema** (y automático con el instalador):
+- **Limitar los logs**: journald a 50 MB y 2 semanas, escribiendo a la SD cada 15 min (`/etc/systemd/journald.conf.d/eastation.conf`).
+- **log2ram** ([azlux/log2ram](https://github.com/azlux/log2ram), versión fijada): `/var/log` en RAM y copia a la SD una vez al día. Se activa al reiniciar.
+- Muestra cuánto se ha escrito en la SD desde el arranque y una estimación por día.
+- **Watchdog**: el watchdog hardware del chip reinicia la Pi si el sistema se cuelga 15 s (`/etc/systemd/system.conf.d/eastation-watchdog.conf`).
+- EA Station también escribe menos: la lista de DMR ID se descarga a `/tmp` y solo se reescribe si ha cambiado; el Last Heard usa SQLite en modo WAL.
+- Desde la terminal: `sudo python3 /opt/eastation/daemon/eastation.py --setup-sistema` (añade `--sin-log2ram` para omitirlo).
+
 ### Actualizar desde el panel
 En **Sistema → Actualizar** se ve la versión instalada, la que hay en GitHub y los últimos cambios. Con **Instalar** se descarga la nueva versión del repositorio y rama configurados, se comprueba que el programa es válido y se reinicia el panel.
 - Solo se actualizan el daemon y el panel web; el motor radio y `/etc/eastation` no se tocan.
@@ -109,7 +118,7 @@ python3 daemon/eastation.py --demo --port 8080 --web web --etc /tmp/ea
 | `/var/lib/eastation/radioid.sqlite` | base de datos DMR ID descargada |
 
 ## API
-`GET /api/state`, `/api/events` (SSE), `/api/log`, `/api/engine-config` (con autenticación). Con autenticación Basic: `POST /api/config`, `/api/profiles/{save|activate|delete}`, `/api/service/{start|stop|restart}`, `/api/password`, `/api/reboot`, `/api/radioid` (`{enabled, url, refresh_hours, update}`), `/api/update/{check|install|rollback|settings}`; `/api/lastheard/{settings|clear}`, `/api/health/settings`, `GET /api/backup`, `POST /api/restore`; sin autenticación: `GET /api/update`, `GET /api/lastheard?limit=&unique=&tg=&source=&q=`, `GET /api/stats?period=hoy|7d|30d|todo`.
+`GET /api/state`, `/api/events` (SSE), `/api/log`, `/api/engine-config` (con autenticación). Con autenticación Basic: `POST /api/config`, `/api/profiles/{save|activate|delete}`, `/api/service/{start|stop|restart}`, `/api/password`, `/api/reboot`, `/api/radioid` (`{enabled, url, refresh_hours, update}`), `/api/update/{check|install|rollback|settings}`; `/api/lastheard/{settings|clear}`, `/api/health/settings`, `/api/care/{journald|log2ram|watchdog_on|watchdog_off}`, `GET /api/backup`, `POST /api/restore`; sin autenticación: `GET /api/update`, `GET /api/lastheard?limit=&unique=&tg=&source=&q=`, `GET /api/stats?period=hoy|7d|30d|todo`.
 
 ## Licencias
 EA Station. Bost FlowStation / FlowStation / tetra-bluestation: Apache 2.0; respeta sus avisos de licencia si distribuyes la imagen. Banderas de flag-icons (MIT, `web/flags/LICENSE-flag-icons.txt`). Los nombres de las claves de configuración siguen el `example_config/config.toml` de Bost FlowStation.

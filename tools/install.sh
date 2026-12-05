@@ -84,6 +84,9 @@ fi
 echo "eastation" > /etc/hostname
 sed -i 's/127.0.1.1.*/127.0.1.1\teastation/' /etc/hosts || true
 
+echo "== EA Station: cuidar la tarjeta SD (logs limitados, log2ram) y watchdog"
+python3 /opt/eastation/daemon/eastation.py --setup-sistema || echo "   AVISO: no se pudo completar (se puede hacer desde Sistema en el panel)"
+
 systemctl enable eastation.service eastation-bs.service
 if [ $IMAGE = 0 ]; then
   systemctl daemon-reload
