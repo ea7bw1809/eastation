@@ -17,7 +17,7 @@ import threading, time, collections
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
 
-VERSION = "0.19.0"
+VERSION = "0.20.0"
 ETC = "/etc/eastation"
 MASK = "••••"
 PROFILE_NET_KEYS = ("mcc", "mnc", "core_host", "core_port", "core_tls", "core_user", "core_pass")
@@ -1100,7 +1100,44 @@ BACKUP_PARTS = {
     "nextion": ("nextion",),
     "extras": ("radioid", "update", "lastheard", "health"),
     "web": ("web",),
+    "wifi": (),            # redes Wi-Fi guardadas (NetworkManager), no van en eastation.json
 }
+
+def wifi_export():
+    """Redes Wi-Fi guardadas, con su clave, para la copia de seguridad."""
+    out = []
+    if not shutil.which("nmcli"): return out
+    ok, lst = _run(["nmcli", "-t", "-f", "NAME,TYPE", "connection", "show"])
+    for line in (lst.splitlines() if ok else []):
+        f = _nm_split(line)
+        if len(f) < 2 or "wireless" not in f[1]: continue
+        ok, det = _run(["nmcli", "-s", "-t", "-f", "802-11-wireless.ssid,802-11-wireless.hidden,"
+                        "802-11-wireless-security.key-mgmt,802-11-wireless-security.psk,connection.autoconnect",
+                        "connection", "show", f[0]])
+        d = {}
+        for l in (det.splitlines() if ok else []):
+            kv = _nm_split(l); d[kv[0]] = ":".join(kv[1:])
+        if d.get("802-11-wireless.ssid"):
+            out.append({"name": f[0], "ssid": d["802-11-wireless.ssid"], "hidden": d.get("802-11-wireless.hidden") == "yes",
+                        "key_mgmt": d.get("802-11-wireless-security.key-mgmt", ""), "psk": d.get("802-11-wireless-security.psk", ""),
+                        "auto": d.get("connection.autoconnect", "yes") != "no"})
+    return out
+
+def wifi_import(nets):
+    """Añade las redes de la copia que no existan (por SSID); no borra ni activa ninguna."""
+    if not shutil.which("nmcli"): return 0, ["nmcli no disponible"]
+    have = {n.get("ssid") for n in wifi_export()}; added, errs = 0, []
+    for n in nets or []:
+        ssid = str(n.get("ssid", ""))[:32]
+        if not ssid or ssid in have: continue
+        args = ["nmcli", "connection", "add", "type", "wifi", "con-name", str(n.get("name") or ssid)[:64], "ifname", "*", "ssid", ssid,
+                "connection.autoconnect", "yes" if n.get("auto", True) else "no"]
+        if n.get("hidden"): args += ["802-11-wireless.hidden", "yes"]
+        if n.get("psk"): args += ["wifi-sec.key-mgmt", str(n.get("key_mgmt") or "wpa-psk"), "wifi-sec.psk", str(n["psk"])]
+        ok, out = _run(args)
+        if ok: added += 1
+        else: errs.append(f"{ssid}: {out[-80:]}")
+    return added, errs
 
 def make_backup(cfg):
     conf = json.loads(json.dumps(cfg.data)); conf.pop("engine_dash", None); conf.pop("engine", None)
@@ -1109,7 +1146,9 @@ def make_backup(cfg):
         try:
             with open(os.path.join(cfg.etc, fn), encoding="utf-8") as f: files[fn] = f.read()
         except OSError: pass
-    return {"eastation_backup": 1, "version": VERSION, "created": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+    try: wifi = wifi_export()
+    except Exception: wifi = []
+    return {"eastation_backup": 1, "version": VERSION, "wifi": wifi, "created": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
             "hostname": os.uname().nodename, "callsign": cfg.data["station"].get("callsign", ""),
             "config": conf, "files": files}
 
@@ -1237,6 +1276,20 @@ def build_engine_toml(cfg):
     extra = (c["advanced"].get("extra_toml") or "").strip()
     if extra: L += ["", "# ---- TOML extra (Ajustes > Avanzado)", extra]
     return "\n".join(L) + "\n"
+
+def apply_engine(cfg):
+    """Tras escribir el config: aplicarlo en caliente si el motor puede; si no, reiniciar la BTS."""
+    unit = cfg.data["engine"]["unit"]
+    if ENG and S.link_ok:
+        try:
+            ok, body = ENG.post("/api/config/reload", {})
+            r = json.loads(body) if ok else {}
+            if r.get("applied"): return True, "Aplicado en caliente, sin cortar la BTS"
+            why = ", ".join(r.get("restart") or []) or r.get("error") or ""
+        except Exception as e: why = str(e)[:80]
+    else: why = ""
+    ok, msg = systemctl("restart", unit)
+    return ok, (("BTS reiniciada" + (f" (hace falta por: {why})" if why else "")) if ok else msg)
 
 def render_engine_config(cfg):
     """Valida, genera y escribe el config del motor. Guarda .bak del anterior."""
@@ -1945,7 +1998,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(200, {"ok": True})
             if self.demo: return self._send(200, {"ok": True, "msg": "demo: no se aplica"})
             self.cfg.save(); ok, msg = render_engine_config(self.cfg)
-            if ok and apply: ok, msg = systemctl("restart", unit)
+            if ok and apply: ok, msg = apply_engine(self.cfg)
             S.emit("config", text="Configuración aplicada" if ok else msg)
             return self._send(200 if ok else 500, {"ok": ok, "msg": msg})
         if p.startswith("/api/profiles/"):
@@ -1966,7 +2019,7 @@ class Handler(BaseHTTPRequestHandler):
                     S.emit("config", text="Perfil activo: " + prof["name"])
                     if self.demo: return self._send(200, {"ok": True, "msg": "demo"})
                     self.cfg.save(); ok, msg = render_engine_config(self.cfg)
-                    if ok: ok, msg = systemctl("restart", unit)
+                    if ok: ok, msg = apply_engine(self.cfg)
                     return self._send(200 if ok else 500, {"ok": ok, "msg": msg, "id": prof["id"]})
             except ValueError as e:
                 return self._send(400, {"ok": False, "error": str(e)})
@@ -2014,6 +2067,10 @@ class Handler(BaseHTTPRequestHandler):
                 if os.path.exists(path): shutil.copy2(path, path + ".bak")
                 with open(path + ".tmp", "w", encoding="utf-8") as f: f.write(txt)
                 os.replace(path + ".tmp", path)
+            wmsg = ""
+            if "wifi" in (body.get("parts") or []) and isinstance(body["backup"].get("wifi"), list):
+                n, errs = wifi_import(body["backup"]["wifi"])
+                wmsg = f" {n} red(es) Wi-Fi añadidas." + (" Errores: " + "; ".join(errs) if errs else "")
             if os.path.exists(self.cfg.path): shutil.copy2(self.cfg.path, self.cfg.path + ".antes-de-importar")
             self.cfg.data = new; self.cfg.save()
             if "users.csv" in files: S.users = {}; load_users(os.path.join(self.cfg.etc, "users.csv"))
@@ -2021,11 +2078,11 @@ class Handler(BaseHTTPRequestHandler):
                 with RID.lock: RID.cache = {}
             if NX: NX.reload()
             ok, msg = render_engine_config(self.cfg)
-            if ok: ok, msg = systemctl("restart", self.cfg.data["engine"]["unit"])
+            if ok: ok, msg = apply_engine(self.cfg)
             S.emit("config", text="Configuración importada")
             if "patterns.json" in files:        # los patrones se cargan al arrancar el panel
                 subprocess.Popen(["systemctl", "--no-block", "restart", "eastation.service"])
-            return self._send(200 if ok else 500, {"ok": ok, "msg": "Importado y BTS reiniciada" if ok else msg,
+            return self._send(200 if ok else 500, {"ok": ok, "msg": ("Importado. " + msg + wmsg) if ok else msg,
                                                    "panel_restart": "patterns.json" in files})
         if p.startswith("/api/care/"):
             if self.demo: return self._send(200, {"ok": True, "msg": "demo: no se aplica"})
@@ -2056,6 +2113,19 @@ class Handler(BaseHTTPRequestHandler):
                 with S.lock: S.sds_today += 1
                 S.emit("sds", issi="", callsign="Panel", dst=("TG " if group else "") + dest, text=text, source="panel")
             return self._send(200 if ok else 503, {"ok": ok, "msg": "SDS enviado" if ok else msg, "error": None if ok else msg})
+        if p == "/api/dgna":
+            issi, gssi = str(body.get("issi", "")), str(body.get("gssi", "")).strip()
+            if not issi.isdigit() or not gssi.isdigit() or not (1 <= int(gssi) <= 16777215):
+                return self._send(400, {"ok": False, "error": "pon un TG válido"})
+            attach = bool(body.get("attach", True))
+            cmd = {"type": "dgna", "issi": int(issi), "gssi": int(gssi), "attach": attach}
+            mn = str(body.get("mnemonic", "")).strip()[:15]
+            if mn: cmd["mnemonic"] = mn
+            if self.demo: ok, msg = True, "demo"
+            else: ok, msg = ENG.command(cmd) if ENG else (False, "motor no enlazado")
+            txt = f"TG {gssi} {'asignado a' if attach else 'quitado de'} {S.who(issi)[0]} por aire (DGNA)"
+            if ok: S.emit("config", text=txt)
+            return self._send(200 if ok else 503, {"ok": ok, "msg": txt if ok else msg, "error": None if ok else msg})
         if p == "/api/terminals/access":
             issi = str(body.get("issi", "")); act = body.get("action")
             if not issi.isdigit(): return self._send(400, {"ok": False, "error": "issi"})
@@ -2140,6 +2210,10 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/api/reboot":
             if not self.demo: subprocess.Popen(["systemctl", "reboot"])
             return self._send(200, {"ok": True})
+        if p == "/api/poweroff":
+            S.emit("engine", state="apagar", text="Apagando la Raspberry")
+            if not self.demo: subprocess.Popen(["systemctl", "poweroff"])
+            return self._send(200, {"ok": True, "msg": "Apagando… para volver a encenderla hay que quitar y poner la alimentación"})
         self._send(404, {"error": "not found"})
 
 def load_users(path):
