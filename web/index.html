@@ -305,7 +305,7 @@ header.top{border-bottom-color:var(--edge)}
     <div class="grp">Supervisión</div>
     <button data-v="panel" class="on"><i>◉</i>Inicio</button>
     <button data-v="terms"><i>☰</i>Terminales</button>
-    <button data-v="act"><i>≡</i>Actividad</button>
+    <button data-v="act"><i>≡</i>Registro</button>
     <button data-v="lh"><i>☏</i>Last Heard</button>
     <button data-v="st"><i>▥</i>Estadísticas</button>
     <button data-v="rf"><i>∿</i>RF en directo</button>
@@ -349,7 +349,7 @@ header.top{border-bottom-color:var(--edge)}
   </div>
   <div class="card" style="margin-top:14px"><h3>Timeslots <span class="r hint" id="mainCarrier"></span></h3><div class="ts" id="ts"></div></div>
   <div class="grid g2" style="margin-top:14px">
-    <div class="card"><h3>Últimos eventos</h3><div class="list" id="evShort"></div></div>
+    <div class="card"><h3>Últimos escuchados <span class="r"><a href="#lh" class="hint" style="color:var(--acc);text-decoration:none">ver todo →</a></span></h3><div class="list" id="lhShort"></div></div>
     <div class="card"><h3>Terminales activos</h3><div class="list" id="termShort"></div></div>
   </div>
 </section>
@@ -363,7 +363,7 @@ header.top{border-bottom-color:var(--edge)}
 <!-- ACTIVIDAD -->
 <section class="view" id="v-act">
   <div class="grid g2">
-    <div class="card"><h3>Registro de eventos <span class="r"><select id="evFilter" style="padding:4px 8px"><option value="">Todo</option><option value="call">Llamadas</option><option value="sds">SDS</option><option value="reg">Registros</option><option value="sys">Sistema</option></select></span></h3><div class="list" id="evFull" style="max-height:640px"></div></div>
+    <div class="card"><h3>Registro de la estación <span class="r hint" style="margin-right:8px">la voz está en Last Heard</span><span class="r"><select id="evFilter" style="padding:4px 8px"><option value="">Todo</option><option value="reg">Altas y bajas</option><option value="sds">SDS</option><option value="alert">Avisos y emergencias</option><option value="sys">Sistema</option></select></span></h3><div class="list" id="evFull" style="max-height:640px"></div></div>
     <div class="card"><h3>Log del motor <span class="r"><button class="btn" id="logRefresh" style="padding:4px 10px">Actualizar</button></span></h3><pre class="log" id="rawlog">—</pre></div>
   </div>
 </section>
@@ -757,7 +757,7 @@ function render(){
     if(s)return `<div class="slot busy"><div class="n">TS${n} · ${s.source==='red'?'RED':'RF'}</div><div class="u">${s.issi?flag(s):''}${esc(s.callsign)}</div><div class="x">TG ${esc(s.gssi)}</div></div>`;
     return `<div class="slot"><div class="n">TS${n}</div><div class="u" style="color:var(--dim)">Libre</div><div class="x">—</div></div>`}).join('');
   // eventos
-  $('#evShort').innerHTML=ST.events.slice(0,12).map(evRow).join('')||'<div class="hint">Sin eventos</div>';
+  homeLh();
   renderEvFull();
   // terminales
   $('#termShort').innerHTML=online.slice(0,10).map(t=>`<div class="row"><div class="ico reg">●</div><div class="main">${flag(t)}<b>${esc(t.callsign)}</b><div class="sub">${sub2(t,'ISSI '+esc(t.issi))}</div></div>${bars(t.rssi)}<div class="time">${ago(t.last)}</div></div>`).join('')||'<div class="hint">Ningún terminal registrado</div>';
@@ -783,8 +783,23 @@ function evRow(e){
     sds:['sds','✉',`${F}<b>${esc(e.callsign)}</b> SDS → ${esc(e.dst)}`,esc(e.text)],
     alert:[e.level==='ok'?'reg':'unreg',e.level==='ok'?'✓':'⚠',e.level==='ok'?'Aviso resuelto':e.level==='crit'?'<b>AVISO</b>':'Aviso',esc(e.text||'')],
     engine:['sys','⚙','Sistema: '+esc(e.state),esc(e.text||'')],config:['sys','⚙','Configuración',esc(e.text||'')]}[e.kind]||['sys','·',esc(e.kind),''];
-  return `<div class="row" data-k="${m[0]}"><div class="ico ${m[0]}">${m[1]}</div><div class="main">${m[2]}<div class="sub">${m[3]}</div></div><div class="time">${fmtT(e.t)}</div></div>`}
-function renderEvFull(){const f=$('#evFilter').value;$('#evFull').innerHTML=ST.events.map(evRow).filter(h=>!f||h.includes(`data-k="${f==='reg'?'reg':f}"`)||(f==='reg'&&h.includes('data-k="unreg"'))).join('')||'<div class="hint">Sin eventos</div>'}
+  return `<div class="row" data-k="${m[0]}" data-c="${EV_CAT[e.kind]||'sys'}"><div class="ico ${m[0]}">${m[1]}</div><div class="main">${m[2]}<div class="sub">${m[3]}</div></div><div class="time">${fmtT(e.t)}</div></div>`}
+const VOICE={call_start:1,call_end:1,speaker:1},EV_CAT={register:'reg',deregister:'reg',sds:'sds',emergency:'alert',emergency_end:'alert',alert:'alert',engine:'sys',config:'sys'};
+function renderEvFull(){const f=$('#evFilter').value;
+  $('#evFull').innerHTML=ST.events.filter(e=>!VOICE[e.kind]&&(!f||(EV_CAT[e.kind]||'sys')===f)).map(evRow).join('')||'<div class="hint">Sin eventos</div>'}
+/* portada: últimos escuchados (del Last Heard) + quien está en el aire */
+let LHH=[],LHHt=0;
+async function homeLhLoad(){
+  if(DEMO){LHH=ST.events.filter(e=>e.kind==='call_end').slice(0,8).map(e=>({...e,start:e.t-(e.dur||0)}));return}
+  try{LHH=(await(await fetch('api/lastheard?limit=8')).json()).rows||[]}catch(e){}}
+function homeLh(){
+  if(DEMO)LHH=ST.events.filter(e=>e.kind==='call_end').slice(0,8).map(e=>({...e,start:e.t-(e.dur||0)}));
+  else if(Date.now()-LHHt>30000){LHHt=Date.now();homeLhLoad().then(homeLh)}
+  const live=Object.entries(ST.timeslots||{}).filter(([n,s])=>s&&s.use==='voz'&&s.issi).map(([n,s])=>({...s,ts:n}));
+  const row=(r,on)=>`<div class="row"><div class="ico ${on?'unreg':'call'}">${on?'●':'▶'}</div><div class="main">${flag(r)}<b>${esc(r.callsign)}</b> <span class="hint">TG ${esc(r.gssi)}</span>
+    <div class="sub">${esc([r.name,r.city||r.country].filter(Boolean).join(' · '))}${r.name||r.city||r.country?' · ':''}${r.source==='red'?'Red':'RF'}${on?'':' · '+(r.dur??'')+' s'}</div></div>
+    <div class="time">${on?'<span class="tagx air">EN EL AIRE</span>':fmtWhen(r.start)}</div></div>`;
+  $('#lhShort').innerHTML=live.map(s=>row(s,true)).join('')+LHH.slice(0,8-live.length).map(r=>row(r)).join('')||'<div class="hint">Todavía no ha hablado nadie</div>'}
 $('#evFilter').onchange=renderEvFull;
 function spark(){const a=ST.activity,W=600,H=90,mx=Math.max(3,...a),st=W/(a.length-1);
   const pts=a.map((v,i)=>[i*st,H-6-(v/mx)*(H-14)]);const d='M'+pts.map(p=>p.map(x=>x.toFixed(1)).join(',')).join(' L');
@@ -1091,7 +1106,7 @@ async function lhLoad(){
     LHD={rows:LHU?rows.filter((r,i,a)=>a.findIndex(x=>x.issi===r.issi)===i).map(r=>({...r,count:rows.filter(x=>x.issi===r.issi).length})):rows,tgs:[...new Set(rows.map(r=>r.gssi))],total:rows.length,keep_days:90};lhRender();return}
   const q=new URLSearchParams({limit:'200',unique:LHU?'1':'0',tg:$('#lhTg').value,source:$('#lhSrc').value,q:$('#lhQ').value.trim()});
   try{LHD=await(await fetch('api/lastheard?'+q)).json();lhRender()}catch(e){}}
-function lhIn(r){if(!lhOn())return;const f=$('#lhTg').value||$('#lhSrc').value||$('#lhQ').value.trim();
+function lhIn(r){LHH.unshift(r);LHH.length=Math.min(LHH.length,8);if(ST)homeLh();if(!lhOn())return;const f=$('#lhTg').value||$('#lhSrc').value||$('#lhQ').value.trim();
   if(f||LHU){lhLoad();return}LHD.rows.unshift(r);LHD.rows.length=Math.min(LHD.rows.length,200);LHD.total++;
   if(!LHD.tgs.includes(r.gssi))LHD.tgs.push(r.gssi);lhRender()}
 $$('[data-lhm]').forEach(b=>b.onclick=()=>{LHU=b.dataset.lhm==='1';$$('[data-lhm]').forEach(x=>x.classList.toggle('on',x===b));lhLoad()});
