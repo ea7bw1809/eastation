@@ -317,6 +317,7 @@ span.ok,b.ok{color:var(--ok)}span.warn{color:var(--warn)}b.crit,span.crit{color:
     <button data-v="adj"><i>⬡</i>Celda</button>
     <button data-v="timers"><i>◷</i>Temporizadores</button>
     <button data-v="nx"><i>▭</i>Pantalla Nextion</button>
+    <button data-v="svc"><i>✦</i>Servicios</button>
     <div class="grp">Sistema</div>
     <button data-v="sys"><i>⚙</i>Sistema</button>
     <button data-v="wifi"><i>⌔</i>Wi-Fi</button>
@@ -517,6 +518,8 @@ span.ok,b.ok{color:var(--ok)}span.warn{color:var(--warn)}b.crit,span.crit{color:
         <label>Nombre<input id="sName"></label>
         <label>Indicativo<input id="sCs"></label>
         <label>Ubicación<input id="sLoc"></label>
+        <label>Latitud<input id="sLat" type="number" step="any" inputmode="decimal" placeholder="37.70"></label>
+        <label>Longitud<input id="sLon" type="number" step="any" inputmode="decimal" placeholder="-5.28"></label>
       </div>
       <div class="btns"><button class="btn p" data-save="station">Guardar</button></div>
     </div>
@@ -593,6 +596,44 @@ span.ok,b.ok{color:var(--ok)}span.warn{color:var(--warn)}b.crit,span.crit{color:
     <div class="card"><h3>Quién habla más <span class="r hint">pases · tiempo</span></h3><div id="stTop"></div></div>
     <div class="card"><h3>Talkgroups</h3><div id="stTg"></div>
       <h3 style="margin-top:18px">Países</h3><div id="stCountry"></div></div>
+  </div>
+</section>
+
+<!-- SERVICIOS -->
+<section class="view" id="v-svc">
+  <div class="hint" style="margin-bottom:12px">Funciones extra del motor de radio. Todas vienen apagadas; al guardar se aplican en caliente si el motor puede.</div>
+  <div class="grid g2">
+    <div class="card"><h3>Control remoto desde el walkie (U-STATUS)</h3>
+      <div class="hint">Un walkie autorizado manda un <b>mensaje de estado</b> al ISSI <b>9999</b> y la BTS hace la acción. Las de IP, temperatura e información responden con un SDS al walkie. Programa en el walkie esos códigos de estado.</div>
+      <div class="fields" id="svUs"></div>
+      <table style="margin-top:8px"><thead><tr><th>Código de estado</th><th>Acción</th><th></th></tr></thead><tbody id="svUsCmds"></tbody></table>
+      <div class="btns"><button class="btn" id="svUsAdd">Añadir orden</button><button class="btn p" data-svsave="ustatus">Guardar</button></div>
+    </div>
+    <div class="card"><h3>Meteo: METAR</h3>
+      <div class="hint">Desde el walkie se manda un SDS con el código ICAO de un aeropuerto (p. ej. <span class="mono">LEBA</span> o <span class="mono">METAR LEBA</span>) al ISSI del servicio y responde con el parte. También puede enviar uno de forma periódica a un TG.</div>
+      <div class="fields" id="svWx"></div>
+      <div class="btns"><button class="btn p" data-svsave="wx">Guardar</button></div>
+    </div>
+    <div class="card"><h3>Meteo: estación APRS (aprs.fi)</h3>
+      <div class="hint">SDS <span class="mono">APRSWX INDICATIVO</span> al ISSI del servicio METAR y responde con el tiempo de esa estación APRS. Necesita una clave API gratuita de aprs.fi (Mi cuenta → API keys) y el servicio METAR activado (se activa solo).</div>
+      <div class="fields" id="svAprs"></div>
+      <div class="btns"><button class="btn p" data-svsave="aprs_wx">Guardar</button></div>
+    </div>
+    <div class="card"><h3>DAPNET (avisos de buscapersonas)</h3>
+      <div class="hint">Recoge los mensajes DAPNET (hampager.de) y los reenvía como SDS a un terminal o TG.</div>
+      <div class="fields" id="svDap"></div>
+      <div class="btns"><button class="btn p" data-svsave="dapnet">Guardar</button></div>
+    </div>
+    <div class="card"><h3>GeoAlarm</h3>
+      <div class="hint">Si un walkie que manda su posición GPS (LIP) entra en el radio indicado alrededor de la BTS, avisa con un SDS. Solo sirve con terminales que envían posición.</div>
+      <div class="fields" id="svGeo"></div>
+      <div class="btns"><button class="btn" id="svGeoHere">Usar la ubicación de la estación</button><button class="btn p" data-svsave="geoalarm">Guardar</button></div>
+    </div>
+    <div class="card"><h3>Pasarela SIP (Asterisk)</h3>
+      <div class="hint">Llamar desde el walkie a extensiones de una centralita Asterisk. <b class="warn">Necesita el motor compilado con <span class="mono">--features asterisk</span></b>; con el motor normal la sección se acepta pero no hace nada.</div>
+      <div class="fields" id="svSip"></div>
+      <div class="btns"><button class="btn p" data-svsave="sip">Guardar</button></div>
+    </div>
   </div>
 </section>
 
@@ -754,7 +795,7 @@ function go(v,push){const b=$(`#nav [data-v="${v}"]`);if(!b)return;
   $('#vTitle').textContent=b.textContent.replace(/^\W+/,'').trim();document.body.classList.remove('nav-open');
   if(push!==false){try{history.replaceState(null,'','#'+v)}catch(e){}}
   if(v==='act')loadLog();
-  const L={lh:lhLoad,st:stLoad,upd:upLoad,wifi:()=>wfLoad()}[v];if(L)setTimeout(L,0);   // datos de la pestaña al entrar (también desde enlaces #)
+  const L={lh:lhLoad,st:stLoad,upd:upLoad,wifi:()=>wfLoad(),svc:svFill}[v];if(L)setTimeout(L,0);   // datos de la pestaña al entrar (también desde enlaces #)
   window.scrollTo(0,0)}
 $$('#nav [data-v]').forEach(b=>b.onclick=()=>go(b.dataset.v));
 $('#burger').onclick=()=>document.body.classList.toggle('nav-open');$('#scrim').onclick=()=>document.body.classList.remove('nav-open');
@@ -926,7 +967,7 @@ function sys(){const s=ST.system||{};hlRender();careRender();
 setInterval(()=>{const o=$('#onair');if(o._since){const d=$('#dur');if(d)d.textContent=(Date.now()/1000-o._since).toFixed(1)+' s'}},100);
 
 /* ---------- formularios ---------- */
-function fillForms(){const c=CFG;
+function fillForms(){const c=CFG;svFill();$('#sLat').value=c.station.lat||'';$('#sLon').value=c.station.lon||'';
   $('#fDl').value=mhz(c.rf.dl_freq_hz);$('#fDxi').value=c.cell.duplex_spacing??7;$('#fDx').value=(c.rf.duplex_hz/1e6).toFixed(3);$('#fOff').value=c.cell.freq_offset;
   $('#rEn').checked=!!c.rf.enabled;$('#rDev').value=c.rf.device||'';$('#rPpm').value=c.rf.ppm_err;$('#rSr').value=c.rf.sample_rate||0;
   $('#rRxa').value=c.rf.rx_antenna||'';$('#rTxa').value=c.rf.tx_antenna||'';
@@ -1023,9 +1064,9 @@ function renderTmInfo(){const c=CFG,a=(c.profiles||[]).find(x=>x.id===c.active_p
     t.querySelectorAll('.ov').forEach(x=>x.remove());if(k in ov)t.insertAdjacentHTML('beforeend','<span class="ov">perfil</span>')})}
 function renderFields(sel,pre,obj,defs){$(sel).innerHTML=defs.map(([k,l,t,h,mn,mx])=>{const id='x_'+pre+'_'+k,v=obj[k];
   if(t==='bool')return `<label class="sw"><input type="checkbox" id="${id}" ${v?'checked':''}><span>${l}</span>${h?`<span class="hint" style="flex-basis:100%">${h}</span>`:''}</label>`;
-  const inp=t==='text'?`<input id="${id}" value="${esc(v??'')}">`:`<span class="unit"><input id="${id}" type="number" inputmode="numeric" ${mn!=null?`min="${mn}"`:''} ${mx!=null?`max="${mx}"`:''} value="${esc(v??'')}">${t!=='num'?`<i>${t}</i>`:''}</span>`;
+  const inp=t==='text'||t==='pass'?`<input id="${id}" ${t==='pass'?'type="password" autocomplete="new-password"':''} spellcheck="false" value="${esc(v??'')}">`:`<span class="unit"><input id="${id}" type="number" ${t==='dec'||t==='°'?'step="any" inputmode="decimal"':'inputmode="numeric"'} ${mn!=null?`min="${mn}"`:''} ${mx!=null?`max="${mx}"`:''} value="${esc(v??'')}">${t!=='num'&&t!=='dec'?`<i>${t}</i>`:''}</span>`;
   return `<div class="fld"><span class="t">${l}</span>${inp}${h?`<span class="h">${h}</span>`:''}</div>`}).join('')}
-function readFields(pre,defs){const o={};defs.forEach(([k,l,t])=>{const e=$('#x_'+pre+'_'+k);o[k]=t==='bool'?e.checked:t==='text'?e.value.trim():+e.value});return o}
+function readFields(pre,defs){const o={};defs.forEach(([k,l,t])=>{const e=$('#x_'+pre+'_'+k);o[k]=t==='bool'?e.checked:t==='text'||t==='pass'?e.value.trim():+e.value});return o}
 /* ---------- RF en directo ---------- */
 const VIR=[[68,1,84],[59,82,139],[33,145,140],[94,201,98],[253,231,37]];
 function vir(t){t=Math.max(0,Math.min(1,t));const x=t*4,i=Math.min(3,Math.floor(x)),f=x-i,a=VIR[i],b=VIR[i+1];return[a[0]+(b[0]-a[0])*f,a[1]+(b[1]-a[1])*f,a[2]+(b[2]-a[2])*f]}
@@ -1123,7 +1164,7 @@ function payload(kind){
     cell.local_ssi_ranges=cell.local_ssi_ranges.split(',').map(x=>x.trim()).filter(Boolean).map(r=>r.split('-').map(Number)).filter(r=>r.length===2&&r.every(Number.isInteger));
     Object.assign(cell,readFields('cell',AJ_HOME));cell.flags=readFields('flags',AJ_FLAGS);cell.reselect=readFields('res',AJ_RES);cell.issi_whitelist=nums($('#ajWl').value);
     return{cell,advanced:{extra_toml:$('#ajExtra').value}}}
-  if(kind==='station')return{apply:false,station:{name:$('#sName').value,callsign:$('#sCs').value.toUpperCase(),location:$('#sLoc').value}};
+  if(kind==='station')return{apply:false,station:{name:$('#sName').value,callsign:$('#sCs').value.toUpperCase(),location:$('#sLoc').value,lat:+$('#sLat').value||0,lon:+$('#sLon').value||0}};
 }
 async function post(url,body){
   if(DEMO){applyLocal(url,body);toast('Demo: cambio aplicado solo en pantalla');return true}
@@ -1253,6 +1294,44 @@ $('#dgTg').onfocus=()=>{$('#dgList').innerHTML=((CFG||{}).talkgroups||[]).map(t=
 $('#tmKick').onclick=()=>{if(confirmBox('¿Expulsar este terminal ahora? Podrá volver a registrarse.'))tmAct('kick')};
 $('#tmAllow').onclick=()=>tmAct((CFG.cell.issi_whitelist||[]).map(String).includes(TM_SEL)?'unallow':'allow');
 $('#tmBlock').onclick=()=>tmAct((CFG.cell.issi_blocklist||[]).map(String).includes(TM_SEL)?'unblock':'block');
+
+/* ---------- servicios ---------- */
+const SV_DEF={
+ ustatus:['#svUs',[['enabled','Activado','bool'],['authorized_issis','ISSI autorizados','text','Separados por comas. Solo estos walkies pueden mandar órdenes.']]],
+ wx:['#svWx',[['enabled','Activado','bool'],['service_issi','ISSI del servicio','num','Al que se mandan las peticiones (por defecto 9998).',1,16777215],
+   ['periodic_enabled','Envío periódico','bool'],['periodic_icao','Aeropuerto (ICAO)','text','4 letras, p. ej. LEBA (Córdoba), LEZL (Sevilla).'],
+   ['periodic_issi','Destino del envío periódico','num','',0,16777215],['periodic_is_group','El destino es un TG','bool'],['periodic_interval_secs','Cada','s','Mínimo 300 s.',300,86400]]],
+ aprs_wx:['#svAprs',[['enabled','Activado','bool'],['apikey','Clave API de aprs.fi','text'],['default_call','Estación por defecto','text','Para un APRSWX sin indicativo, p. ej. EA7BW-13.'],
+   ['max_age_secs','Marcar como antiguo tras','s','0 = nunca.',0,86400],['periodic_enabled','Envío periódico','bool'],['periodic_call','Estación del envío periódico','text','Vacío = la de por defecto.'],
+   ['periodic_dest','Destino del envío periódico','num','',0,16777215],['periodic_is_group','El destino es un TG','bool'],['periodic_interval_secs','Cada','s','Mínimo 300 s.',300,86400]]],
+ dapnet:['#svDap',[['enabled','Activado','bool'],['username','Usuario de hampager.de','text'],['password','Contraseña','pass'],
+   ['sds_dest_issi','Reenviar a (ISSI o TG)','num','',0,16777215],['sds_dest_is_group','El destino es un TG','bool'],['forward_sds','Reenviar como SDS','bool'],
+   ['poll_interval_secs','Consultar cada','s','',10,3600],['api_url','URL de la API','text'],
+   ['rwth_core_enabled','Usar el núcleo RWTH (tiempo real)','bool'],['rwth_core_callsign','Indicativo en el núcleo RWTH','text'],['rwth_core_authkey','Clave del núcleo RWTH','pass']]],
+ geoalarm:['#svGeo',[['enabled','Activado','bool'],['lat','Latitud','°','',-90,90],['lon','Longitud','°','',-180,180],['radius_m','Radio','m','',10,100000],
+   ['cooldown_secs','Sin repetir aviso durante','s','',0,86400],['sds_dest_issi','Avisar a (ISSI o TG)','num','',0,16777215],['sds_dest_is_group','El destino es un TG','bool'],
+   ['tetra_issi_whitelist','Solo estos ISSI','text','Vacío = todos.'],['tetra_issi_blacklist','Excepto estos ISSI','text','']]],
+ sip:['#svSip',[['enabled','Activado','bool'],['remote_host','Servidor Asterisk','text'],['remote_port','Puerto','num','',1,65535],
+   ['service_numbers','Extensiones permitidas','text','Separadas por comas, p. ej. 600, 601.'],['outbound_prefix','Prefijo de salida','text','Lo que se marca delante en el walkie (91 + 600).'],
+   ['strip_outbound_prefix','Quitar el prefijo al llamar','bool'],['inbound_prefix','Prefijo de entrada','text'],['register','Registrarse en Asterisk','bool'],
+   ['auth_user','Usuario','text'],['password','Contraseña','pass'],['local_user','Usuario local','text'],['realm','Realm','text'],
+   ['from_domain','Dominio From','text'],['contact_host','Host de contacto','text'],['bind_port','Puerto local','num','',1,65535],['codec','Códec','text','PCMU o PCMA.']]]};
+const US_ACT={ip:'Responder con la IP',temp:'Responder con la temperatura',info:'Responder con versión, IP y temperatura',kick_all:'Expulsar a todos los terminales',restart:'Reiniciar la BTS',shutdown:'Parar la BTS'};
+let US_CMDS=[];
+function svFill(){const sv=(CFG||{}).services;if(!sv)return;
+  for(const [k,[sel,defs]] of Object.entries(SV_DEF)){const o={...sv[k]};for(const f of ['authorized_issis','tetra_issi_whitelist','tetra_issi_blacklist','service_numbers'])if(Array.isArray(o[f]))o[f]=o[f].join(', ');renderFields(sel,'sv'+k,o,defs)}
+  US_CMDS=(sv.ustatus.commands||[]).map(c=>({...c}));usCmds()}
+function usCmds(){$('#svUsCmds').innerHTML=US_CMDS.map((c,i)=>`<tr><td><input type="number" min="0" max="65535" value="${c.status_code}" data-usc="${i}" style="width:110px"></td>
+  <td><select data-usa="${i}">${Object.entries(US_ACT).map(([a,t])=>`<option value="${a}" ${a===c.action?'selected':''}>${t}</option>`).join('')}</select></td>
+  <td><button class="btn d" style="padding:4px 10px" data-usd="${i}">✕</button></td></tr>`).join('')||'<tr><td colspan="3" class="hint">Sin órdenes</td></tr>';
+  $$('[data-usc]').forEach(e=>e.oninput=()=>US_CMDS[+e.dataset.usc].status_code=+e.value);
+  $$('[data-usa]').forEach(e=>e.onchange=()=>US_CMDS[+e.dataset.usa].action=e.value);
+  $$('[data-usd]').forEach(e=>e.onclick=()=>{US_CMDS.splice(+e.dataset.usd,1);usCmds()})}
+$('#svUsAdd').onclick=()=>{const n=Math.max(32000,...US_CMDS.map(c=>c.status_code))+1;US_CMDS.push({status_code:n,action:'info'});usCmds()};
+$('#svGeoHere').onclick=()=>{const st=(CFG||{}).station||{};if(!st.lat&&!st.lon){toast('La estación no tiene coordenadas (ponlas en Red y perfiles → Estación)');return}
+  $('#x_svgeoalarm_lat').value=st.lat;$('#x_svgeoalarm_lon').value=st.lon};
+$$('[data-svsave]').forEach(b=>b.onclick=async()=>{const k=b.dataset.svsave,data=readFields('sv'+k,SV_DEF[k][1]);if(k==='ustatus')data.commands=US_CMDS;
+  if(await post('api/services',{section:k,data}))setTimeout(()=>{svFill.done=0},0)});
 
 /* ---------- Wi-Fi ---------- */
 let WF=null;
