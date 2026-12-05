@@ -262,6 +262,11 @@ header.top{border-bottom-color:var(--edge)}
 .hb .n{font-family:var(--mono);font-size:12px;color:var(--mut);text-align:right;white-space:nowrap}
 .split{display:flex;height:12px;border-radius:6px;overflow:hidden;gap:2px;margin:10px 0 6px}
 .split i{display:block;height:100%}
+.chip.crit{color:#fff;background:var(--bad);border-color:var(--bad);animation:pulse 1.2s infinite}
+.chip.warn{color:#1a1000;background:var(--warn);border-color:var(--warn)}
+.hlst{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;font-size:13px}
+.hlst .k{color:var(--mut)}.hlst .ok{color:var(--ok)}.hlst .warn{color:var(--warn)}.hlst .crit{color:var(--bad);font-weight:700}
+.tline{width:100%;height:110px;display:block;margin-top:12px}
 .upv{display:flex;gap:28px;flex-wrap:wrap;align-items:flex-end}
 .upv .v{font-size:26px;font-weight:700;font-family:var(--mono)}
 .upv .new{color:var(--ok)}
@@ -319,6 +324,7 @@ header.top{border-bottom-color:var(--edge)}
   <h1 id="vTitle">Inicio</h1>
   <div class="hspace"></div>
   <span class="chip" id="profChip" title="Perfil de conexión activo">⇄ <span id="profTxt">—</span></span>
+  <span class="chip" id="hlChip" hidden style="cursor:pointer" title="Ver en Sistema"></span>
   <span class="chip" id="brewChip" hidden><span class="dot" id="brewDot"></span>Brew</span>
   <span class="chip"><span class="dot" id="engDot"></span><span id="engTxt">—</span></span>
   <span class="chip mono" id="clock">--:--:--</span>
@@ -597,6 +603,23 @@ header.top{border-bottom-color:var(--edge)}
       <div class="btns"><button class="btn" id="setPass">Cambiar</button></div>
     </div>
   </div>
+  <div class="card" style="margin-top:14px"><h3>Alimentación y temperatura <span class="r hint" id="hlRaw"></span></h3>
+    <div class="grid g2">
+      <div>
+        <div class="hlst" id="hlSt"></div>
+        <svg class="tline" id="hlTemps" preserveAspectRatio="none"></svg>
+        <div class="hint">Temperatura de la última hora (una muestra cada 30 s)</div>
+      </div>
+      <div>
+        <div class="hint" style="margin-bottom:10px">La tensión baja la detecta la propia Raspberry (por debajo de unos 4,63 V). Si aparece al emitir, la fuente o el cable se quedan cortos con el SXceiver.</div>
+        <div class="form">
+          <label>Aviso de temperatura (°C)<input id="hlW" type="number" min="40" max="90"></label>
+          <label>Temperatura crítica (°C)<input id="hlC" type="number" min="40" max="90"></label>
+        </div>
+        <div class="btns"><button class="btn p" id="hlSave">Guardar</button></div>
+      </div>
+    </div>
+  </div>
   <div class="card" style="margin-top:14px"><h3>Base de datos DMR ID <span class="r hint" id="ridSt"></span></h3>
     <div class="hint" style="margin-bottom:10px">Pone bandera, nombre y ciudad a quien habla, buscando su ISSI (DMR ID) en una lista descargada. Los datos de <span class="mono">/etc/eastation/users.csv</span> tienen prioridad.</div>
     <div class="form">
@@ -725,6 +748,7 @@ function evRow(e){
     emergency_end:['sys','✓',`${F}<b>${esc(e.callsign)}</b> emergencia cancelada`,'ISSI '+esc(e.issi)],
     speaker:['call','▶',`${F}<b>${esc(e.callsign)}</b> toma la palabra · TG ${esc(e.gssi)}`,sub2(e,'TS'+esc(e.ts))],
     sds:['sds','✉',`${F}<b>${esc(e.callsign)}</b> SDS → ${esc(e.dst)}`,esc(e.text)],
+    alert:[e.level==='ok'?'reg':'unreg',e.level==='ok'?'✓':'⚠',e.level==='ok'?'Aviso resuelto':e.level==='crit'?'<b>AVISO</b>':'Aviso',esc(e.text||'')],
     engine:['sys','⚙','Sistema: '+esc(e.state),esc(e.text||'')],config:['sys','⚙','Configuración',esc(e.text||'')]}[e.kind]||['sys','·',esc(e.kind),''];
   return `<div class="row" data-k="${m[0]}"><div class="ico ${m[0]}">${m[1]}</div><div class="main">${m[2]}<div class="sub">${m[3]}</div></div><div class="time">${fmtT(e.t)}</div></div>`}
 function renderEvFull(){const f=$('#evFilter').value;$('#evFull').innerHTML=ST.events.map(evRow).filter(h=>!f||h.includes(`data-k="${f==='reg'?'reg':f}"`)||(f==='reg'&&h.includes('data-k="unreg"'))).join('')||'<div class="hint">Sin eventos</div>'}
@@ -735,7 +759,29 @@ function spark(){const a=ST.activity,W=600,H=90,mx=Math.max(3,...a),st=W/(a.leng
   $('#spark').innerHTML=`<defs><linearGradient id="sg" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#3cc8ff" stop-opacity=".35"/><stop offset="1" stop-color="#3cc8ff" stop-opacity="0"/></linearGradient></defs><path d="${d} L${W},${H} L0,${H}Z" fill="url(#sg)"/><path d="${d}" fill="none" stroke="#3cc8ff" stroke-width="2" vector-effect="non-scaling-stroke"/>`}
 function meter(id,v,max,txt,hotAt){const el=$(id);if(v==null){el.querySelector('i').style.width='0';return}
   el.querySelector('i').style.width=Math.min(100,v/max*100)+'%';el.classList.toggle('hot',v>=hotAt)}
-function sys(){const s=ST.system||{};
+function hlRender(){const h=ST.health,ch=$('#hlChip');
+  if(!h||!h.supported&&h.temp==null){ch.hidden=true;$('#hlSt').innerHTML='<span class="k">Estado</span><span>No disponible (no es una Raspberry)</span>';return}
+  ch.hidden=h.level==='ok';ch.className='chip '+h.level;
+  ch.textContent=h.uv_now?'⚡ Tensión baja':h.temp_level!=='ok'?'▲ '+(h.temp??'—')+' °C':h.thr_now.length?'▲ '+h.thr_now.join(', '):'';
+  const cls=(b,lv)=>b?lv:'ok',ago2=t=>t?new Date(t*1000).toLocaleString('es-ES'):'';
+  const rows=[['Tensión ahora',h.supported?`<span class="${cls(h.uv_now,'crit')}">${h.uv_now?'BAJA':'Correcta'}</span>`:'—'],
+    ['Desde el arranque',h.supported?`<span class="${cls(h.uv_boot,'warn')}">${h.uv_boot?'Ha habido bajadas de tensión':'Sin bajadas'}</span>`:'—'],
+    ['Veces detectada',h.uv_count?`${h.uv_count} · última ${ago2(h.uv_last)}`:'0 (desde que arrancó el panel)'],
+    ['Limitación ahora',h.thr_now.length?`<span class="warn">${esc(h.thr_now.join(', '))}</span>`:'<span class="ok">Ninguna</span>'],
+    ['Desde el arranque',h.thr_boot.length?`<span class="warn">${esc(h.thr_boot.join(', '))}</span>`:'<span class="ok">Ninguna</span>'],
+    ['Temperatura',`<span class="${h.temp_level}">${h.temp??'—'} °C</span> · máx. última hora ${h.temp_max??'—'} °C`],
+    ['Tensión del núcleo',h.volt?h.volt.toFixed(4)+' V':'—']];
+  $('#hlSt').innerHTML=rows.map(([k,v])=>`<span class="k">${k}</span><span>${v}</span>`).join('');
+  $('#hlRaw').textContent=h.raw?'get_throttled='+h.raw:'';
+  if(!hlRender._f){hlRender._f=1;$('#hlW').value=h.temp_warn;$('#hlC').value=h.temp_crit}
+  const T=h.temps||[],W=600,H=110,lo=Math.min(30,...T),hi=Math.max(h.temp_crit+5,...T),y=v=>H-4-(v-lo)/(hi-lo)*(H-8),sv=$('#hlTemps');
+  const ln=(v,c)=>`<line x1="0" x2="${W}" y1="${y(v)}" y2="${y(v)}" stroke="${c}" stroke-dasharray="4 5" opacity=".7"/><text x="${W-2}" y="${y(v)-3}" text-anchor="end" fill="${c}" font-size="10" font-family="var(--mono)">${v} °C</text>`;
+  const st=T.length>1?W/(T.length-1):W,pts=T.map((v,i)=>(i*st).toFixed(1)+','+y(v).toFixed(1)).join(' ');
+  sv.setAttribute('viewBox',`0 0 ${W} ${H}`);
+  sv.innerHTML=ln(h.temp_warn,'var(--warn)')+ln(h.temp_crit,'var(--bad)')+(T.length>1?`<polyline points="${pts}" fill="none" stroke="var(--acc)" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round"/>`:`<text x="4" y="${H/2}" fill="var(--dim)" font-size="11">Recogiendo datos…</text>`)}
+$('#hlChip').onclick=()=>go('sys');
+$('#hlSave').onclick=()=>post('api/health/settings',{temp_warn:+$('#hlW').value,temp_crit:+$('#hlC').value});
+function sys(){const s=ST.system||{};hlRender();
   $('#updDot').hidden=!(ST.update&&ST.update.available);
   const r=ST.radioid;if(r){$('#ridSt').textContent=(r.enabled?'':'desactivada · ')+(r.count?r.count.toLocaleString('es-ES')+' indicativos · ':'')+r.status+(r.updated?' · '+new Date(r.updated*1000).toLocaleString('es-ES'):'');
     if(!sys._rid){sys._rid=1;$('#ridUrl').value=r.url||'';$('#ridH').value=r.refresh_hours||24;$('#ridEn').checked=!!r.enabled}}
@@ -1114,7 +1160,7 @@ function startDemo(){if(DEMO)return;DEMO=true;
       {id:'core-lan',name:'Core en casa (LAN)',core_host:'10.0.0.50',core_port:9000,core_tls:false,mcc:901,mnc:1,core_user:'1000001',core_pass:'••••',talkgroups:[214,91],timers:{reconnect_delay_secs:5,backhaul_hysteresis_secs:0}},
       {id:'pruebas',name:'Servidor de pruebas',core_host:'tetra.ejemplo.net',core_port:9000,core_tls:true,mcc:901,mnc:2,core_user:'1000001',core_pass:'',talkgroups:[91,214]}]};
   ST={engine:'demo',demo:true,nextion:'conectada en /dev/serial0',terminals:[],timeslots:{1:{use:'MCCH'},2:null,3:null,4:null},events:[],activity:Array.from({length:60},()=>Math.random()<.4?Math.floor(Math.random()*4):0),
-    radioid:{enabled:true,url:'https://radioid.net/static/user.csv',refresh_hours:24,count:287412,updated:now()-7200,status:'lista'},uptime:now()-3600*5.3,calls_today:37,sds_today:6,config:CFG,system:{model:'Raspberry Pi 3 Model B Plus Rev 1.3',hostname:'eastation',ip:['10.0.0.20','10.0.0.21'],version:'0.3.0',cpu_pct:23,mem_pct:41,disk_pct:18,temp_c:52.4}};
+    health:{supported:true,level:'ok',uv_now:false,uv_boot:true,thr_now:[],thr_boot:['tensión baja'],uv_count:1,uv_last:now()-5400,temp:52.4,temp_max:58.1,volt:1.2875,temp_level:'ok',raw:'0x50000',temp_warn:70,temp_crit:80,temps:Array.from({length:120},(_,i)=>+(50+6*Math.sin(i/15)+Math.random()).toFixed(1))},radioid:{enabled:true,url:'https://radioid.net/static/user.csv',refresh_hours:24,count:287412,updated:now()-7200,status:'lista'},uptime:now()-3600*5.3,calls_today:37,sds_today:6,config:CFG,system:{model:'Raspberry Pi 3 Model B Plus Rev 1.3',hostname:'eastation',ip:['10.0.0.20','10.0.0.21'],version:'0.3.0',cpu_pct:23,mem_pct:41,disk_pct:18,temp_c:52.4}};
   const ev=(k,o)=>{const e={t:now(),kind:k,...o};ST.events.unshift(e);ST.events.length=Math.min(ST.events.length,300);
     demoLog.push(new Date().toISOString()+' INFO tetra_entities '+k+' '+JSON.stringify(o));if(demoLog.length>300)demoLog.shift()};
   const reg=u=>{let t=ST.terminals.find(x=>x.issi===u[0]);if(!t){t=I(u);ST.terminals.push(t)}
