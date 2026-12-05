@@ -76,6 +76,13 @@ En **Sistema** (y automático con el instalador):
 ### Wi-Fi
 Pestaña **Wi-Fi** (con NetworkManager, el de Raspberry Pi OS): conexión actual y señal, IP de Wi-Fi y cable, **buscar redes**, **conectar** (también a redes ocultas), redes guardadas y **olvidar**. Si la conexión a la red nueva falla, vuelve sola a la anterior. Si la Wi-Fi está apagada, la activa con el país ES.
 
+### Órdenes por SDS desde el walkie
+En **Servicios → Órdenes por SDS** (apagado de inicio): un walkie autorizado manda un SDS de texto al ISSI 9999 y la BTS contesta con otro SDS.
+- `PERFILES` → lista numerada de perfiles con el activo marcado.
+- `PERFIL 2` o `PERFIL nombre` → cambia de perfil; contesta «Cambiando a…» y, cuando el Brew y el walkie vuelven, «Conectado a…».
+- `ESTADO` → versión, perfil, Brew, temperatura, IP y terminales conectados. `AYUDA` → lista de órdenes. También en inglés (PROFILES, PROFILE, STATUS, HELP).
+- Las órdenes de ISSI no autorizados se ignoran y quedan como aviso en el registro.
+
 ### Idiomas
 El panel está en **español, inglés, portugués y alemán**. Se elige arriba a la derecha (se guarda en el navegador; la primera vez usa el idioma del navegador). Las traducciones están en `web/i18n.js`: el texto original del panel es español y se traduce al vuelo; lo que no esté en el diccionario se queda en español.
 

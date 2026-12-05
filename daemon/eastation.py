@@ -17,7 +17,7 @@ import threading, time, collections
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
 
-VERSION = "0.23.0"
+VERSION = "0.24.0"
 ETC = "/etc/eastation"
 MASK = "••••"
 PROFILE_NET_KEYS = ("mcc", "mnc", "core_host", "core_port", "core_tls", "core_user", "core_pass")
@@ -826,6 +826,7 @@ DEFAULT_CFG = {
                     "commands": [{"status_code": 32010, "action": "ip"}, {"status_code": 32011, "action": "temp"},
                                  {"status_code": 32012, "action": "info"}, {"status_code": 32003, "action": "kick_all"},
                                  {"status_code": 32001, "action": "restart"}]},
+        "sdscmd": {"enabled": False, "authorized_issis": []},
         "wx": {"enabled": False, "service_issi": 9998, "periodic_enabled": False, "periodic_issi": 0,
                "periodic_is_group": True, "periodic_icao": "", "periodic_interval_secs": 1800},
         "aprs_wx": {"enabled": False, "apikey": "", "default_call": "", "max_age_secs": 3600, "periodic_enabled": False,
@@ -1355,7 +1356,7 @@ def clean_service(sec, cur, body):
         else: d[k] = str(v).strip()[:200]
     if sec == "wx" and d["periodic_icao"] and not re.fullmatch(r"[A-Za-z]{4}", d["periodic_icao"]):
         raise ValueError("el código ICAO son 4 letras (p. ej. LEBA)")
-    if sec == "ustatus" and d["enabled"] and not d["authorized_issis"]:
+    if sec in ("ustatus", "sdscmd") and d["enabled"] and not d["authorized_issis"]:
         raise ValueError("pon al menos un ISSI autorizado")
     if sec == "aprs_wx" and d["enabled"] and not d["apikey"]: raise ValueError("falta la clave API de aprs.fi")
     if sec == "dapnet" and d["enabled"] and not (d["username"] or d["rwth_core_enabled"]):
@@ -1644,6 +1645,85 @@ class WiFi:
         return ok, "Wi-Fi activada" if ok else out[-160:]
 
 WIFI = WiFi()
+
+# ------------------------------------------------------- órdenes por SDS
+def _norm(t):
+    import unicodedata
+    return "".join(c for c in unicodedata.normalize("NFD", str(t).lower()) if unicodedata.category(c) != "Mn").strip()
+
+def _host_ip():
+    import socket
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.connect(("10.255.255.255", 1)); ip = s.getsockname()[0]; s.close(); return ip
+    except Exception: return "?"
+
+class SdsCommands:
+    """Órdenes en SDS de texto al ISSI 9999 desde walkies autorizados:
+    PERFILES · PERFIL <n|nombre> · ESTADO · AYUDA (también en inglés: PROFILES, PROFILE, STATUS, HELP)."""
+    def __init__(self, cfg): self.cfg = cfg; self.last = {}; self.lock = threading.Lock()
+
+    def reply(self, issi, text):
+        for i in range(0, len(text), 120):                     # SDS cortos para cualquier walkie
+            if ENG: ENG.command({"type": "sds", "dest_issi": int(issi), "dest_is_group": False, "message": text[i:i + 120]})
+            time.sleep(0.6)
+
+    def profiles_text(self):
+        c = self.cfg.data
+        return " · ".join(f"{i} {p['name']}" + (" (activo)" if p["id"] == c.get("active_profile") else "")
+                          for i, p in enumerate(c.get("profiles", []), 1)) or "No hay perfiles"
+
+    def status_text(self):
+        c = self.cfg.data; prof = next((p for p in c.get("profiles", []) if p["id"] == c.get("active_profile")), None)
+        try:
+            with open("/sys/class/thermal/thermal_zone0/temp") as f: temp = f"{int(f.read()) / 1000:.0f}C"
+        except Exception: temp = "?"
+        online = sum(1 for t in S.terminals.values() if t.get("online"))
+        return (f"EA Station {VERSION} · Perfil: {prof['name'] if prof else '-'} · Brew: "
+                f"{'conectado' if S.brew else 'desconectado'} · {temp} · IP {_host_ip()} · {online} terminales")
+
+    def handle(self, issi, text):
+        sc = self.cfg.data["services"]["sdscmd"]
+        if not sc.get("enabled"): return
+        words = _norm(text).split(); cmd = words[0] if words else ""
+        if cmd not in ("perfiles", "perfil", "estado", "ayuda", "profiles", "profile", "status", "help"): return
+        allowed = {str(x) for x in sc.get("authorized_issis", [])}
+        who = S.who(issi)[0]
+        if issi not in allowed:
+            S.emit("alert", level="warn", what="sdscmd", issi=issi, text=f"Orden por SDS de {who} no autorizado: {text[:40]}")
+            return
+        with self.lock:
+            if time.time() - self.last.get(issi, 0) < 5: return
+            self.last[issi] = time.time()
+        S.emit("config", text=f"Orden por SDS de {who}: {text[:40]}")
+        if cmd in ("perfiles", "profiles"): return self.reply(issi, "Perfiles: " + self.profiles_text())
+        if cmd in ("estado", "status"): return self.reply(issi, self.status_text())
+        if cmd in ("ayuda", "help") or len(words) < 2:
+            return self.reply(issi, "Ordenes: PERFILES · PERFIL n · ESTADO")
+        arg = " ".join(words[1:]); profs = self.cfg.data.get("profiles", [])
+        prof = profs[int(arg) - 1] if arg.isdigit() and 1 <= int(arg) <= len(profs) else \
+            next((p for p in profs if _norm(p["name"]) == arg), None) or next((p for p in profs if arg in _norm(p["name"])), None)
+        if not prof: return self.reply(issi, f"No existe el perfil {arg}. " + self.profiles_text())
+        if prof["id"] == self.cfg.data.get("active_profile"): return self.reply(issi, f"Ya estas en {prof['name']}")
+        self.reply(issi, f"Cambiando a {prof['name']}...")
+        time.sleep(1.5)
+        try:
+            self.cfg.activate_profile(prof["id"]); self.cfg.save()
+            ok, msg = render_engine_config(self.cfg)
+            if ok: ok, msg = apply_engine(self.cfg)
+        except Exception as e: ok, msg = False, str(e)[:80]
+        S.emit("config", text=f"Perfil activo: {prof['name']} (desde el walkie {who})")
+        if not ok: return self.reply(issi, f"Error al cambiar: {msg[:80]}")
+        t0 = time.time()
+        while S.link_ok and time.time() - t0 < 15: time.sleep(1)   # el motor se reinicia: esperar a que caiga el enlace
+        t1 = time.time()
+        while time.time() - t1 < 120:                     # y a que vuelvan el Brew y el walkie
+            t = S.terminals.get(issi, {})
+            if S.link_ok and S.brew and t.get("online") and t.get("last", 0) > t1: break
+            time.sleep(2)
+        time.sleep(2)
+        self.reply(issi, f"Conectado a {prof['name']}" if S.link_ok and S.brew else f"Perfil {prof['name']} activo, pero sin conexion con el Brew")
+
+SDSCMD = None
 ENG = None
 
 # ------------------------------------------------------- enlace con el motor
@@ -1807,6 +1887,9 @@ class EngineLink:
             S.call_end(info[1] if info else None)
         elif t == "sds_log":
             S.sds(m.get("source_issi"), m.get("dest_issi"), m.get("text") or "")
+            if (m.get("direction") == "rx" and str(m.get("dest_issi")) == "9999" and not m.get("is_group")
+                    and (m.get("text") or "").strip()):
+                threading.Thread(target=SDSCMD.handle, args=(str(m.get("source_issi")), m["text"]), daemon=True).start()
         elif t == "emergency_added":
             issi = str(m.get("issi")); S.emit("emergency", issi=issi, callsign=S.who(issi)[0], dst=str(m.get("dest_ssi", "")))
         elif t == "emergency_removed":
@@ -2373,6 +2456,9 @@ class Handler(BaseHTTPRequestHandler):
             try: sv[sec] = clean_service(sec, sv[sec], body.get("data") or {})
             except ValueError as e: return self._send(400, {"ok": False, "error": str(e)})
             if self.demo: return self._send(200, {"ok": True, "msg": "demo: no se aplica"})
+            if sec == "sdscmd":                      # lo gestiona EA Station: no toca el motor
+                self.cfg.save(); S.emit("config", text="Órdenes por SDS: " + ("activadas" if sv[sec]["enabled"] else "desactivadas"))
+                return self._send(200, {"ok": True, "msg": "Guardado"})
             self.cfg.save(); ok, msg = render_engine_config(self.cfg)
             if ok: ok, msg = apply_engine(self.cfg)
             S.emit("config", text=f"Servicio {sec}: {msg}")
@@ -2505,11 +2591,12 @@ def main():
     cfg = Config(a.etc)
     Handler.cfg, Handler.web, Handler.demo = cfg, a.web, a.demo
     load_users(os.path.join(a.etc, "users.csv"))
-    global NX, RID, UPD, LH, HL, TDB
+    global NX, RID, UPD, LH, HL, TDB, SDSCMD
     RID = RadioID(cfg, os.path.join(a.data, "radioid.sqlite"))
     if not a.demo: threading.Thread(target=RID.loop, daemon=True).start()
     LH = LastHeard(cfg, os.path.join(a.data, "lastheard.sqlite"))
     TDB = TermDB(LH); TDB.load()
+    SDSCMD = SdsCommands(cfg)
     HL = Health(cfg); threading.Thread(target=HL.loop, daemon=True).start()
     UPD = Updater(cfg, os.path.dirname(os.path.dirname(os.path.realpath(__file__))), os.path.realpath(a.web))
     if not a.demo: threading.Thread(target=UPD.loop, daemon=True).start()
