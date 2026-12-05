@@ -371,6 +371,13 @@ span.ok,b.ok{color:var(--ok)}span.warn{color:var(--warn)}b.crit,span.crit{color:
     <div class="grid g4" id="tmKpi"></div>
     <svg class="tline" id="tmChart" style="height:180px" preserveAspectRatio="none"></svg>
     <div class="hint" id="tmNote"></div>
+    <div class="bksum" style="margin-top:12px"><b>Talkgroups por aire (DGNA)</b>
+      <div class="hint" style="margin:4px 0 8px">Asigna o quita un TG al walkie sin reprogramarlo. El terminal tiene que estar conectado y admitir DGNA.</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+        <input id="dgTg" list="dgList" placeholder="TG" inputmode="numeric" style="width:120px"><datalist id="dgList"></datalist>
+        <input id="dgName" maxlength="15" placeholder="Nombre en el walkie (opcional)" style="flex:1;min-width:160px">
+        <button class="btn p" id="dgAdd">Asignar</button><button class="btn" id="dgDel">Quitar</button>
+      </div></div>
     <div class="hint" id="tmAcc" style="margin-top:10px"></div>
     <div class="btns">
       <button class="btn" id="tmSds">Enviar SDS</button>
@@ -412,7 +419,7 @@ span.ok,b.ok{color:var(--ok)}span.warn{color:var(--warn)}b.crit,span.crit{color:
         <label id="fDxiL">Índice dúplex en SYSINFO<input id="fDxi" type="number" min="0" max="7"><span class="hint">Con dúplex no estándar: el índice que tus walkies tienen asociado a esa separación en su tabla personalizada</span></label>
         <label>Offset de canal<select id="fOff"><option value="0">0 Hz</option><option value="6250">+6,25 kHz</option><option value="-6250">−6,25 kHz</option><option value="12500">+12,5 kHz</option></select></label>
       </div>
-      <div class="btns"><button class="btn p" data-save="freq">Guardar y reiniciar BTS</button></div>
+      <div class="btns"><button class="btn p" data-save="freq">Guardar y aplicar</button></div>
     </div>
     <div class="card"><h3>Hardware RF</h3>
       <label class="sw"><input type="checkbox" id="rEn"><span>Radio activada</span><span class="hint">Apagada = el motor arranca sin SDR (útil para configurar)</span></label>
@@ -427,7 +434,7 @@ span.ok,b.ok{color:var(--ok)}span.warn{color:var(--warn)}b.crit,span.crit{color:
       <div id="gList"></div>
       <div class="btns" style="margin-top:0"><button class="btn" id="gSx" style="padding:5px 12px">Etapas SXceiver</button><button class="btn" id="gLime" style="padding:5px 12px">Etapas LimeSDR</button></div>
       <span class="hint">SXceiver: RX lna/pga, TX dac/mixer. Sin etapas = valores por defecto del driver.</span>
-      <div class="btns"><button class="btn p" data-save="hw">Guardar y reiniciar BTS</button></div>
+      <div class="btns"><button class="btn p" data-save="hw">Guardar y aplicar</button></div>
     </div>
   </div>
 </section>
@@ -461,7 +468,7 @@ span.ok,b.ok{color:var(--ok)}span.warn{color:var(--warn)}b.crit,span.crit{color:
     <div class="card"><h3>Llamadas y registro</h3><div id="tmCall" class="fields"></div></div>
     <div class="card"><h3>Conexión Brew</h3><div id="tmBrew" class="fields"></div></div>
   </div>
-  <div class="btns"><button class="btn p" data-save="timers">Guardar y reiniciar BTS</button><button class="btn" id="tmDefaults">Valores por defecto</button></div>
+  <div class="btns"><button class="btn p" data-save="timers">Guardar y aplicar</button><button class="btn" id="tmDefaults">Valores por defecto</button></div>
 </section>
 
 <!-- AJUSTES -->
@@ -478,7 +485,7 @@ span.ok,b.ok{color:var(--ok)}span.warn{color:var(--warn)}b.crit,span.crit{color:
       <div class="btns"><button class="btn" id="ajView">Ver config generada</button></div>
       <pre class="log" id="ajOut" hidden></pre></div>
   </div>
-  <div class="btns"><button class="btn p" data-save="adj">Guardar y reiniciar BTS</button></div>
+  <div class="btns"><button class="btn p" data-save="adj">Guardar y aplicar</button></div>
 </section>
 
 <!-- RED -->
@@ -655,9 +662,9 @@ span.ok,b.ok{color:var(--ok)}span.warn{color:var(--warn)}b.crit,span.crit{color:
       <div class="btns" style="margin-top:0">
         <button class="btn" data-svc="start">Arrancar BTS</button>
         <button class="btn" data-svc="restart">Reiniciar BTS</button>
-        <button class="btn d" data-svc="stop">Parar BTS</button>
+        <button class="btn d" data-svc="stop" title="Para la radio; el panel sigue funcionando">Suspender BTS</button>
       </div>
-      <div class="btns"><button class="btn d" id="reboot">Reiniciar Raspberry</button></div>
+      <div class="btns"><button class="btn d" id="reboot">Reiniciar Raspberry</button><button class="btn d" id="poweroff">Apagar Raspberry</button></div>
       <h3 style="margin-top:18px">Contraseña del panel</h3>
       <label>Nueva contraseña<input id="newPass" type="password" autocomplete="new-password"></label>
       <div class="btns"><button class="btn" id="setPass">Cambiar</button></div>
@@ -696,7 +703,7 @@ span.ok,b.ok{color:var(--ok)}span.warn{color:var(--warn)}b.crit,span.crit{color:
     <div class="grid g2">
       <div>
         <div class="hint">Descarga toda la configuración (estación, perfiles de red, radio, celda, temporizadores, Nextion, usuarios y patrones) en un fichero. Sirve de copia o para pasarla a otra Raspberry.</div>
-        <div class="hint" style="margin-top:6px;color:var(--warn)">Incluye las claves de los servidores Brew: guárdalo en un sitio seguro y no lo subas a GitHub.</div>
+        <div class="hint" style="margin-top:6px;color:var(--warn)">Incluye las claves de los servidores Brew y de las redes Wi-Fi: guárdalo en un sitio seguro y no lo subas a GitHub.</div>
         <div class="btns"><button class="btn p" id="bkExp">Exportar configuración</button></div>
       </div>
       <div>
@@ -704,7 +711,7 @@ span.ok,b.ok{color:var(--ok)}span.warn{color:var(--warn)}b.crit,span.crit{color:
         <div id="bkSum" hidden>
           <div class="bksum" id="bkInfo"></div>
           <div class="chk" id="bkParts"></div>
-          <div class="btns"><button class="btn p" id="bkImp">Importar y reiniciar BTS</button></div>
+          <div class="btns"><button class="btn p" id="bkImp">Importar y aplicar</button></div>
         </div>
       </div>
     </div>
@@ -1137,8 +1144,9 @@ function applyLocal(url,b){
     renderProfiles();render();return}
   for(const k in b){if(b[k]&&typeof b[k]==='object'&&!Array.isArray(b[k])&&CFG[k])Object.assign(CFG[k],b[k]);else if(k!=='apply')CFG[k]=b[k]}render()}
 $$('[data-save]').forEach(b=>b.onclick=()=>post('api/config',payload(b.dataset.save)));
-$$('[data-svc]').forEach(b=>b.onclick=()=>{if(b.dataset.svc!=='stop'||confirmBox('¿Parar la BTS?'))post('api/service/'+b.dataset.svc,{})});
+$$('[data-svc]').forEach(b=>b.onclick=()=>{if(b.dataset.svc!=='stop'||confirmBox('¿Suspender la BTS? La radio deja de emitir; el panel sigue funcionando y puedes volver a arrancarla.'))post('api/service/'+b.dataset.svc,{})});
 $('#reboot').onclick=()=>{if(confirmBox('¿Reiniciar la Raspberry?'))post('api/reboot',{})};
+$('#poweroff').onclick=()=>{if(confirmBox('¿Apagar la Raspberry? Para volver a encenderla tendrás que quitar y poner la alimentación.'))post('api/poweroff',{})};
 /* ---------- last heard ---------- */
 let LHD={rows:[],tgs:[],total:0},LHU=false,lhT=null;
 const lhOn=()=>$('#v-lh').classList.contains('on');
@@ -1238,6 +1246,10 @@ async function tmAct(a){if(!TM_SEL)return;
   if(a==='block'&&!confirmBox('¿Bloquear este terminal? Se le expulsará cada vez que intente entrar.'))return;
   if(await post('api/terminals/access',{issi:TM_SEL,action:a})){CFG=null;await fetchState();tmAccess();termTable()}}
 $('#tmSds').onclick=()=>TM_SEL&&sdsTo(TM_SEL);
+const dgna=async attach=>{const g=$('#dgTg').value.trim();if(!TM_SEL||!/^\d+$/.test(g)){toast('Pon el número de TG');return}
+  await post('api/dgna',{issi:TM_SEL,gssi:g,attach,mnemonic:$('#dgName').value.trim()})};
+$('#dgAdd').onclick=()=>dgna(true);$('#dgDel').onclick=()=>dgna(false);
+$('#dgTg').onfocus=()=>{$('#dgList').innerHTML=((CFG||{}).talkgroups||[]).map(t=>`<option value="${t}">TG ${t}</option>`).join('')};
 $('#tmKick').onclick=()=>{if(confirmBox('¿Expulsar este terminal ahora? Podrá volver a registrarse.'))tmAct('kick')};
 $('#tmAllow').onclick=()=>tmAct((CFG.cell.issi_whitelist||[]).map(String).includes(TM_SEL)?'unallow':'allow');
 $('#tmBlock').onclick=()=>tmAct((CFG.cell.issi_blocklist||[]).map(String).includes(TM_SEL)?'unblock':'block');
@@ -1279,7 +1291,7 @@ $('#wfRadio').onclick=async()=>{if(await post('api/wifi/radio',{country:'ES'}))s
 const BK_PARTS=[['station','Estación','indicativo, nombre, ubicación',1],['network','Red y perfiles','servidores Brew, claves, MCC/MNC, TG',1],
   ['rf','Radio','frecuencia, dúplex, PPM, ganancias. Desmárcalo si es otra Raspberry u otro SXceiver',1],['cell','Celda y temporizadores','',1],
   ['nextion','Pantalla Nextion','',1],['extras','Otros ajustes','DMR ID, actualizaciones, Last Heard, avisos',1],['web','Contraseña del panel','',0],
-  ['f:users.csv','Usuarios (users.csv)','',1],['f:patterns.json','Patrones del log (patterns.json)','',1]];
+  ['wifi','Redes Wi-Fi guardadas','se añaden las que falten; no se borra ninguna',1],['f:users.csv','Usuarios (users.csv)','',1],['f:patterns.json','Patrones del log (patterns.json)','',1]];
 let BK=null;
 async function authFetch(url){if(!AUTH){$('#login').classList.add('on');return null}
   const r=await fetch(url,{headers:{'Authorization':'Basic '+AUTH}});if(r.status===401){AUTH=null;$('#login').classList.add('on');return null}return r}
@@ -1295,8 +1307,8 @@ $('#bkFile').onchange=async e=>{const f=e.target.files[0];$('#bkSum').hidden=tru
   const c=BK.config,rf=c.rf||{},pr=(c.profiles||[]).map(p=>p.name).join(', ')||'—',files=BK.files||{};
   const nu=(files['users.csv']||'').split('\n').filter(l=>/^\d/.test(l.trim())).length;
   $('#bkInfo').innerHTML=`<b>${esc(BK.callsign||'')}</b> · ${esc(BK.hostname||'')} · EA Station ${esc(BK.version||'')}<div class="hint">${esc(new Date(BK.created).toLocaleString('es-ES'))}</div>`+
-    `<div class="hint" style="margin-top:6px">DL ${rf.dl_freq_hz?(rf.dl_freq_hz/1e6).toFixed(4)+' MHz':'—'} · perfiles: ${esc(pr)} · ${nu} usuarios</div>`;
-  $('#bkParts').innerHTML=BK_PARTS.filter(([k])=>!k.startsWith('f:')||k.slice(2) in files).map(([k,t,h,on])=>`<label><input type="checkbox" data-bk="${k}" ${on?'checked':''}><span>${t}${h?`<small>${h}</small>`:''}</span></label>`).join('');
+    `<div class="hint" style="margin-top:6px">DL ${rf.dl_freq_hz?(rf.dl_freq_hz/1e6).toFixed(4)+' MHz':'—'} · perfiles: ${esc(pr)} · ${nu} usuarios · ${(BK.wifi||[]).length} redes Wi-Fi</div>`;
+  $('#bkParts').innerHTML=BK_PARTS.filter(([k])=>k==='wifi'?(BK.wifi||[]).length:!k.startsWith('f:')||k.slice(2) in files).map(([k,t,h,on])=>`<label><input type="checkbox" data-bk="${k}" ${on?'checked':''}><span>${t}${h?`<small>${h}</small>`:''}</span></label>`).join('');
   $('#bkSum').hidden=false};
 $('#bkImp').onclick=async()=>{if(!BK)return;const sel=$$('[data-bk]').filter(x=>x.checked).map(x=>x.dataset.bk);
   const parts=sel.filter(k=>!k.startsWith('f:')),files=sel.filter(k=>k.startsWith('f:')).map(k=>k.slice(2));
