@@ -17,7 +17,7 @@ import threading, time, collections
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
 
-VERSION = "0.10.0"
+VERSION = "0.10.1"
 ETC = "/etc/eastation"
 MASK = "••••"
 PROFILE_NET_KEYS = ("mcc", "mnc", "core_host", "core_port", "core_tls", "core_user", "core_pass")
@@ -231,6 +231,7 @@ class RadioID:
             if n < 1000: raise ValueError(f"solo {n} registros, no parece una lista de DMR ID")
             os.replace(tmp_db, self.path)
             self.open(); self.status = "lista"
+            self.refresh_known()
             S.emit("config", text=f"Base de datos DMR ID actualizada ({n} indicativos)")
             return True, f"{n} indicativos"
         except Exception as e:
@@ -241,6 +242,17 @@ class RadioID:
             for p in (tmp_csv, tmp_db):
                 try: os.remove(p)
                 except OSError: pass
+
+    def refresh_known(self):
+        """Tras cargar la base de datos, completa los terminales y timeslots que ya estaban en pantalla."""
+        for issi in list(S.terminals):
+            inf = S.info(issi)
+            with S.lock: S.terminals[issi].update(inf)
+        for n in (2, 3, 4):
+            sl = S.timeslots.get(n)
+            if sl and sl.get("issi"):
+                inf = S.info(sl["issi"])
+                with S.lock: sl.update(inf)
 
     def loop(self):
         time.sleep(30)                          # dar tiempo a que haya red tras el arranque
