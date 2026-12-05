@@ -40,6 +40,9 @@ Lista de cada vez que alguien habla por la BTS (RF o red), como la de BrandMeist
 - Filtros por TG, por RF/red y búsqueda por indicativo, nombre o ciudad.
 - Se guarda en `/var/lib/eastation/lastheard.sqlite` y sobrevive a los reinicios; por defecto 90 días (configurable) y se puede borrar.
 
+### Estadísticas
+Resumen de Hoy, 7 días, 30 días o Todo, calculado del Last Heard: pases, tiempo hablado, media y pase más largo, indicativos y países distintos, reparto RF/red, pases por hora del día y por día, quién habla más, talkgroups más usados y países.
+
 ### Actualizar desde el panel
 En **Sistema → Actualizar** se ve la versión instalada, la que hay en GitHub y los últimos cambios. Con **Instalar** se descarga la nueva versión del repositorio y rama configurados, se comprueba que el programa es válido y se reinicia el panel.
 - Solo se actualizan el daemon y el panel web; el motor radio y `/etc/eastation` no se tocan.
@@ -94,7 +97,7 @@ python3 daemon/eastation.py --demo --port 8080 --web web --etc /tmp/ea
 | `/var/lib/eastation/radioid.sqlite` | base de datos DMR ID descargada |
 
 ## API
-`GET /api/state`, `/api/events` (SSE), `/api/log`, `/api/engine-config` (con autenticación). Con autenticación Basic: `POST /api/config`, `/api/profiles/{save|activate|delete}`, `/api/service/{start|stop|restart}`, `/api/password`, `/api/reboot`, `/api/radioid` (`{enabled, url, refresh_hours, update}`), `/api/update/{check|install|rollback|settings}`; `/api/lastheard/{settings|clear}`; sin autenticación: `GET /api/update`, `GET /api/lastheard?limit=&unique=&tg=&source=&q=`.
+`GET /api/state`, `/api/events` (SSE), `/api/log`, `/api/engine-config` (con autenticación). Con autenticación Basic: `POST /api/config`, `/api/profiles/{save|activate|delete}`, `/api/service/{start|stop|restart}`, `/api/password`, `/api/reboot`, `/api/radioid` (`{enabled, url, refresh_hours, update}`), `/api/update/{check|install|rollback|settings}`; `/api/lastheard/{settings|clear}`; sin autenticación: `GET /api/update`, `GET /api/lastheard?limit=&unique=&tg=&source=&q=`, `GET /api/stats?period=hoy|7d|30d|todo`.
 
 ## Licencias
 EA Station. Bost FlowStation / FlowStation / tetra-bluestation: Apache 2.0; respeta sus avisos de licencia si distribuyes la imagen. Banderas de flag-icons (MIT, `web/flags/LICENSE-flag-icons.txt`). Los nombres de las claves de configuración siguen el `example_config/config.toml` de Bost FlowStation.
