@@ -66,6 +66,16 @@ En **Sistema** (y automático con el instalador):
 - EA Station también escribe menos: la lista de DMR ID se descarga a `/tmp` y solo se reescribe si ha cambiado; el Last Heard usa SQLite en modo WAL.
 - Desde la terminal: `sudo python3 /opt/eastation/daemon/eastation.py --setup-sistema` (añade `--sin-log2ram` para omitirlo).
 
+### Enviar SDS, permitir y bloquear terminales
+- **Registro → Enviar SDS**: texto (hasta 200 caracteres) a un terminal (ISSI) o a un TG, enviado por la BTS desde el ISSI 9999 a través del WebSocket del motor. También desde la ficha de un terminal.
+- En la ficha de cada terminal (**Terminales**):
+  - **Expulsar ahora** (kick): lo saca de la celda; puede volver a registrarse.
+  - **Permitir / Quitar de permitidos**: lista blanca del motor, aplicada en caliente (sin reiniciar la BTS). Con un solo permitido la red pasa a ser solo para permitidos; vacía, la red está abierta.
+  - **Bloquear / Desbloquear**: lista de bloqueados de EA Station; si un bloqueado se registra se le expulsa al momento y queda un aviso en el registro. Funciona también con la red abierta.
+
+### Wi-Fi
+Pestaña **Wi-Fi** (con NetworkManager, el de Raspberry Pi OS): conexión actual y señal, IP de Wi-Fi y cable, **buscar redes**, **conectar** (también a redes ocultas), redes guardadas y **olvidar**. Si la conexión a la red nueva falla, vuelve sola a la anterior. Si la Wi-Fi está apagada, la activa con el país ES.
+
 ### Actualizar desde el panel
 En **Sistema → Actualizar** se ve la versión instalada, la que hay en GitHub y los últimos cambios. Con **Instalar** se descarga la nueva versión del repositorio y rama configurados, se comprueba que el programa es válido y se reinicia el panel.
 - Solo se actualizan el daemon y el panel web; el motor radio y `/etc/eastation` no se tocan.
@@ -120,7 +130,7 @@ python3 daemon/eastation.py --demo --port 8080 --web web --etc /tmp/ea
 | `/var/lib/eastation/radioid.sqlite` | base de datos DMR ID descargada |
 
 ## API
-`GET /api/state`, `/api/events` (SSE), `/api/log`, `/api/engine-config` (con autenticación). Con autenticación Basic: `POST /api/config`, `/api/profiles/{save|activate|delete}`, `/api/service/{start|stop|restart}`, `/api/password`, `/api/reboot`, `/api/radioid` (`{enabled, url, refresh_hours, update}`), `/api/update/{check|install|rollback|settings}`; `/api/lastheard/{settings|clear}`, `/api/health/settings`, `/api/care/{journald|log2ram|watchdog_on|watchdog_off}`, `/api/terminals/forget`, `GET /api/terminal?issi=&hours=`, `GET /api/backup`, `POST /api/restore`; sin autenticación: `GET /api/update`, `GET /api/lastheard?limit=&unique=&tg=&source=&q=`, `GET /api/stats?period=hoy|7d|30d|todo`.
+`GET /api/state`, `/api/events` (SSE), `/api/log`, `/api/engine-config` (con autenticación). Con autenticación Basic: `POST /api/config`, `/api/profiles/{save|activate|delete}`, `/api/service/{start|stop|restart}`, `/api/password`, `/api/reboot`, `/api/radioid` (`{enabled, url, refresh_hours, update}`), `/api/update/{check|install|rollback|settings}`; `/api/lastheard/{settings|clear}`, `/api/health/settings`, `/api/care/{journald|log2ram|watchdog_on|watchdog_off}`, `/api/terminals/forget`, `/api/terminals/access`, `/api/sds`, `/api/wifi/{connect|forget|radio}`, `GET /api/wifi` (con autenticación), `GET /api/terminal?issi=&hours=`, `GET /api/backup`, `POST /api/restore`; sin autenticación: `GET /api/update`, `GET /api/lastheard?limit=&unique=&tg=&source=&q=`, `GET /api/stats?period=hoy|7d|30d|todo`.
 
 ## Licencias
 EA Station. Bost FlowStation / FlowStation / tetra-bluestation: Apache 2.0; respeta sus avisos de licencia si distribuyes la imagen. Banderas de flag-icons (MIT, `web/flags/LICENSE-flag-icons.txt`). Los nombres de las claves de configuración siguen el `example_config/config.toml` de Bost FlowStation.
