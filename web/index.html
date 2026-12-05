@@ -247,7 +247,8 @@ header.top{border-bottom-color:var(--edge)}
 .lhbar .seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
 .lhbar .seg button{background:none;border:0;color:var(--mut);padding:6px 12px;cursor:pointer;font-weight:600}
 .lhbar .seg button.on{background:var(--acc);color:#031026}
-#lhTable td{white-space:nowrap}#lhTable td.wrap{white-space:normal;min-width:140px}
+#lhTable td,#termTable td{white-space:nowrap}#termTable tr{cursor:pointer}#termTable tr:hover td{background:rgba(255,255,255,.03)}#termTable tr.sel td{background:rgba(46,230,197,.07)}
+#tmH button{background:none;border:0;color:var(--mut);padding:4px 10px;cursor:pointer;font-weight:600;font-size:12px}#tmH button.on{background:var(--acc);color:#031026}#lhTable td.wrap{white-space:normal;min-width:140px}
 #lhTable tr.live td{background:rgba(255,92,122,.08)}
 .tagx{font-size:10.5px;font-weight:700;letter-spacing:.8px;padding:2px 7px;border-radius:5px;background:rgba(59,139,255,.18);color:var(--acc2)}
 .tagx.rf{background:rgba(54,224,124,.16);color:var(--ok)}.tagx.air{background:var(--bad);color:#fff;animation:pulse 1.2s infinite}
@@ -350,14 +351,26 @@ header.top{border-bottom-color:var(--edge)}
   <div class="card" style="margin-top:14px"><h3>Timeslots <span class="r hint" id="mainCarrier"></span></h3><div class="ts" id="ts"></div></div>
   <div class="grid g2" style="margin-top:14px">
     <div class="card"><h3>Últimos escuchados <span class="r"><a href="#lh" class="hint" style="color:var(--acc);text-decoration:none">ver todo →</a></span></h3><div class="list" id="lhShort"></div></div>
-    <div class="card"><h3>Terminales activos</h3><div class="list" id="termShort"></div></div>
+    <div class="card"><h3>Terminales activos <span class="r"><a href="#terms" class="hint" style="color:var(--acc);text-decoration:none">ver todos →</a></span></h3><div class="list" id="termShort"></div></div>
   </div>
 </section>
 
 <!-- TERMINALES -->
 <section class="view" id="v-terms">
   <div class="card"><h3>Terminales <span class="r hint" id="termCount"></span></h3>
-    <div style="overflow-x:auto"><table><thead><tr><th>Estado</th><th>Indicativo</th><th>ISSI</th><th>Nombre</th><th>Ubicación</th><th>Señal</th><th>Última actividad</th></tr></thead><tbody id="termTable"></tbody></table></div></div>
+    <div class="lhbar">
+      <span class="seg" id="tmMode"><button data-m="on">Conectados</button><button data-m="all" class="on">Todos</button></span>
+      <input id="tmQ" placeholder="Buscar indicativo, nombre, ISSI…" spellcheck="false" style="flex:1;min-width:180px">
+    </div>
+    <div style="overflow-x:auto"><table><thead><tr><th>Estado</th><th>Indicativo</th><th>Nombre</th><th>Ubicación</th><th>Señal</th><th>Primera vez</th><th>Última vez</th><th>Registros</th></tr></thead><tbody id="termTable"></tbody></table></div>
+    <div class="hint" style="margin-top:8px">Pulsa un terminal para ver su señal.</div></div>
+  <div class="card" id="tmDet" style="margin-top:14px" hidden>
+    <h3><span id="tmDetT"></span><span class="r"><span class="seg" id="tmH" style="display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden"><button data-h="24" class="on">24 h</button><button data-h="168">7 días</button><button data-h="720">30 días</button></span></span></h3>
+    <div class="grid g4" id="tmKpi"></div>
+    <svg class="tline" id="tmChart" style="height:180px" preserveAspectRatio="none"></svg>
+    <div class="hint" id="tmNote"></div>
+    <div class="btns"><button class="btn d" id="tmForget">Olvidar este terminal</button></div>
+  </div>
 </section>
 
 <!-- ACTIVIDAD -->
@@ -762,7 +775,7 @@ function render(){
   // terminales
   $('#termShort').innerHTML=online.slice(0,10).map(t=>`<div class="row"><div class="ico reg">●</div><div class="main">${flag(t)}<b>${esc(t.callsign)}</b><div class="sub">${sub2(t,'ISSI '+esc(t.issi))}</div></div>${bars(t.rssi)}<div class="time">${ago(t.last)}</div></div>`).join('')||'<div class="hint">Ningún terminal registrado</div>';
   $('#termCount').textContent=online.length+' online / '+ST.terminals.length;
-  $('#termTable').innerHTML=ST.terminals.map(t=>`<tr><td><span class="dot ${t.online?'ok':''}" style="display:inline-block"></span></td><td>${flag(t)}<b>${esc(t.callsign)}</b></td><td class="mono">${esc(t.issi)}</td><td>${esc(t.name||'')}</td><td class="hint">${esc([t.city,t.region,t.country].filter(Boolean).join(', '))}</td><td>${bars(t.rssi)} <span class="hint mono">${t.rssi_dbfs!=null?t.rssi_dbfs+' dBFS':t.rssi!=null?t.rssi+' dBm':''}</span></td><td class="hint">${ago(t.last)}</td></tr>`).join('');
+  termTable();
   spark();sys();if(lhOn())lhRender();
 }
 function bars(r){if(r==null)return '<span class="bars"></span>';const n=r>-65?4:r>-80?3:r>-95?2:1;
@@ -1117,6 +1130,41 @@ setInterval(()=>{if(!lhOn())return;$$('.lhlive').forEach(x=>x.textContent=(Date.
 $('#lhSave').onclick=async()=>{if(await post('api/lastheard/settings',{keep_days:+$('#lhDays').value||90}))lhLoad()};
 $('#lhClear').onclick=async()=>{if(confirmBox('¿Borrar todo el historial de Last Heard?')&&await post('api/lastheard/clear',{}))lhLoad()};
 
+/* ---------- terminales ---------- */
+let TM_MODE='all',TM_SEL=null,TM_H=24;
+const fmtDay=t=>t?fmtWhen(t):'—';
+function termTable(){const q=$('#tmQ').value.trim().toLowerCase();
+  const L=ST.terminals.filter(t=>(TM_MODE==='all'||t.online)&&(!q||[t.callsign,t.name,t.issi,t.city,t.country].join(' ').toLowerCase().includes(q)));
+  $('#termTable').innerHTML=L.map(t=>`<tr data-issi="${esc(t.issi)}" class="${t.issi===TM_SEL?'sel':''}"><td><span class="dot ${t.online?'ok':''}" style="display:inline-block" title="${t.online?'conectado':'desconectado'}"></span></td>
+    <td>${flag(t)}<b>${esc(t.callsign)}</b><div class="hint mono" style="font-size:11px">${esc(t.issi)}</div></td><td class="wrap">${esc(t.name||'')}</td>
+    <td class="wrap hint">${esc([t.city,t.region,t.country].filter(Boolean).join(', '))}</td>
+    <td>${t.online?bars(t.rssi):''} <span class="hint mono">${t.online?(t.rssi_dbfs!=null?t.rssi_dbfs+' dBFS':t.rssi!=null?t.rssi+' dBm':''):''}</span></td>
+    <td class="hint">${fmtDay(t.first)}</td><td class="hint">${t.online?ago(t.last):fmtDay(t.last)}</td><td class="mono">${t.regs||0}</td></tr>`).join('')||'<tr><td colspan="8" class="hint">Ningún terminal</td></tr>';
+  $$('#termTable tr[data-issi]').forEach(r=>r.onclick=()=>tmOpen(r.dataset.issi))}
+async function tmOpen(issi){TM_SEL=issi;termTable();const t=ST.terminals.find(x=>x.issi===issi)||{issi};
+  $('#tmDet').hidden=false;$('#tmDetT').innerHTML=`${flag(t)}${esc(t.callsign||issi)} <span class="hint" style="text-transform:none;letter-spacing:0">${esc(t.name||'')} · ISSI ${esc(issi)}</span>`;
+  let d;if(DEMO){const now=Date.now()/1000,pts=Array.from({length:120},(_,i)=>[now-(120-i)*TM_H*30,+(-70+12*Math.sin(i/9)+Math.random()*5).toFixed(1)]);
+    d={points:pts,min:Math.min(...pts.map(p=>p[1])),max:Math.max(...pts.map(p=>p[1])),avg:-70,kind:'dBFS',calls:12,seconds:96,last_call:now-600}}
+  else{try{d=await(await fetch('api/terminal?issi='+encodeURIComponent(issi)+'&hours='+TM_H)).json()}catch(e){return}}
+  const k=(l,v,s2)=>`<div class="kpi"><div class="l">${l}</div><div class="v" style="font-size:20px">${v}</div><div class="s">${s2||''}</div></div>`;
+  $('#tmKpi').innerHTML=k('Señal media',d.avg!=null?d.avg+' '+d.kind:'—',d.points.length+' medidas')+k('Mejor / peor',d.max!=null?d.max+' / '+d.min:'—',d.kind)+
+    k('Pases',d.calls,fmtDur(d.seconds)+' en total')+k('Último pase',d.last_call?fmtWhen(d.last_call):'—','');
+  const P=d.points,W=600,H=180,sv=$('#tmChart');sv.setAttribute('viewBox',`0 0 ${W} ${H}`);
+  if(P.length<2){sv.innerHTML=`<text x="6" y="${H/2}" fill="var(--dim)" font-size="12">Sin medidas de señal en este periodo</text>`;$('#tmNote').textContent='';}
+  else{const t0=Date.now()/1000-TM_H*3600,t1=Date.now()/1000,lo=Math.floor(Math.min(...P.map(p=>p[1]))/5)*5-5,hi=Math.ceil(Math.max(...P.map(p=>p[1]))/5)*5+5;
+    const X=t=>(t-t0)/(t1-t0)*W,Y=v=>H-14-(v-lo)/(hi-lo)*(H-24);
+    let g='';for(let v=lo;v<=hi;v+=Math.max(5,Math.round((hi-lo)/4/5)*5))g+=`<line x1="0" x2="${W}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="2" y="${Y(v)-3}" fill="var(--dim)" font-size="10" font-family="var(--mono)">${v}</text>`;
+    let path='',prev=null;P.forEach(([t,v])=>{path+=(prev&&t-prev<900?' L':' M')+X(t).toFixed(1)+','+Y(v).toFixed(1);prev=t});
+    sv.innerHTML=g+`<path d="${path}" fill="none" stroke="var(--acc)" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round"/>`+
+      P.map(([t,v])=>`<circle cx="${X(t)}" cy="${Y(v)}" r="6" fill="transparent"><title>${fmtWhen(t)} · ${v} ${d.kind}</title></circle>`).join('');
+    $('#tmNote').textContent='Señal recibida por la BTS ('+d.kind+'), una medida por minuto como mucho. Cuanto más cerca de 0, mejor. Los huecos son ratos sin conectar.'}
+  $('#tmDet').scrollIntoView({behavior:'smooth',block:'nearest'})}
+$$('#tmMode button').forEach(b=>b.onclick=()=>{TM_MODE=b.dataset.m;$$('#tmMode button').forEach(x=>x.classList.toggle('on',x===b));termTable()});
+$$('#tmH button').forEach(b=>b.onclick=()=>{TM_H=+b.dataset.h;$$('#tmH button').forEach(x=>x.classList.toggle('on',x===b));if(TM_SEL)tmOpen(TM_SEL)});
+$('#tmQ').oninput=termTable;
+$('#tmForget').onclick=async()=>{if(!TM_SEL||!confirmBox('¿Olvidar este terminal y su historial de señal? (sus pases en Last Heard se quedan)'))return;
+  if(await post('api/terminals/forget',{issi:TM_SEL})){TM_SEL=null;$('#tmDet').hidden=true;fetchState()}};
+
 /* ---------- copia de seguridad ---------- */
 const BK_PARTS=[['station','Estación','indicativo, nombre, ubicación',1],['network','Red y perfiles','servidores Brew, claves, MCC/MNC, TG',1],
   ['rf','Radio','frecuencia, dúplex, PPM, ganancias. Desmárcalo si es otra Raspberry u otro SXceiver',1],['cell','Celda y temporizadores','',1],
@@ -1260,7 +1308,7 @@ function startDemo(){if(DEMO)return;DEMO=true;
   const ev=(k,o)=>{const e={t:now(),kind:k,...o};ST.events.unshift(e);ST.events.length=Math.min(ST.events.length,300);
     demoLog.push(new Date().toISOString()+' INFO tetra_entities '+k+' '+JSON.stringify(o));if(demoLog.length>300)demoLog.shift()};
   const reg=u=>{let t=ST.terminals.find(x=>x.issi===u[0]);if(!t){t=I(u);ST.terminals.push(t)}
-    Object.assign(t,{online:true,last:now(),rssi:-55-Math.floor(Math.random()*45)});ST.terminals.sort((a,b)=>b.last-a.last);ev('register',I(u))};
+    Object.assign(t,{online:true,last:now(),first:t.first||now()-86400*Math.random()*20,regs:(t.regs||0)+1,rssi:-55-Math.floor(Math.random()*45)});ST.terminals.sort((a,b)=>b.last-a.last);ev('register',I(u))};
   U.slice(0,4).forEach(reg);ev('engine',{state:'up',text:'BTS en servicio · MCC 901 MNC 1'});
   fillForms();render();
   (function loop(){setTimeout(()=>{const r=Math.random();
