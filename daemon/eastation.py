@@ -17,7 +17,7 @@ import threading, time, collections
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
 
-VERSION = "0.21.0"
+VERSION = "0.22.0"
 ETC = "/etc/eastation"
 MASK = "••••"
 PROFILE_NET_KEYS = ("mcc", "mnc", "core_host", "core_port", "core_tls", "core_user", "core_pass")
@@ -840,6 +840,10 @@ DEFAULT_CFG = {
                 "bind_port": 5062, "contact_host": "", "from_domain": "", "local_user": "flowstation",
                 "auth_user": "flowstation", "password": "", "realm": "asterisk"},
     },
+    # Asistente de primer arranque
+    "setup": {"done": False},
+    # Varias celdas / varios SDR (experimental, apagado de inicio). Cada celda: id 1-7, su SDR y su portadora.
+    "multicell": {"enabled": False, "cells": []},
     # Historial de quién ha hablado (Last Heard)
     "lastheard": {"keep_days": 90},
     # Actualizaciones del panel desde GitHub
@@ -1032,7 +1036,9 @@ class Config:
     def __init__(self, etc):
         self.etc = etc
         self.path = os.path.join(etc, "eastation.json")
-        self.data = deep_merge(DEFAULT_CFG, load_json(self.path, {}))
+        loaded = load_json(self.path, {})
+        self.data = deep_merge(DEFAULT_CFG, loaded)
+        if loaded and "setup" not in loaded: self.data["setup"] = {"done": True}   # instalación anterior: ya configurada
         if not self.data["engine_dash"]["password"]:
             import secrets
             self.data["engine_dash"]["password"] = secrets.token_hex(16)
@@ -1220,8 +1226,33 @@ def check_range(sec, key, v):
     if not ((zero and v == 0) or lo <= v <= hi):
         return f"{key}: {v} fuera de rango ({'0 o ' if zero else ''}{lo}–{hi})"
 
+def multicell_errors(c):
+    """Reglas del motor para [[cells]]: ids 1-7, portadoras distintas, todas con `device`."""
+    mc = c.get("multicell") or {}
+    if not mc.get("enabled"): return []
+    errs, ids = [], set()
+    def carrier(dl, off): return int(round((int(dl) - int(off) - 400_000_000) / 25_000))
+    carriers = {carrier(c["rf"]["dl_freq_hz"], c["cell"]["freq_offset"])}
+    if not str(c["rf"].get("device") or "").strip(): errs.append("Varias celdas: la celda principal necesita su `device` (Radio → Hardware)")
+    for x in mc.get("cells", []):
+        try: i = int(x["id"])
+        except Exception: errs.append("Celda sin id"); continue
+        if not 1 <= i <= 7: errs.append(f"Celda {i}: el id va de 1 a 7")
+        if i in ids: errs.append(f"Celda {i}: id repetido")
+        ids.add(i)
+        if not str(x.get("device") or "").strip(): errs.append(f"Celda {i}: falta el SDR (device)")
+        try: cr = carrier(x["dl_freq_hz"], c["cell"]["freq_offset"])
+        except Exception: errs.append(f"Celda {i}: frecuencia no válida"); continue
+        if x.get("enabled", True):
+            if cr in carriers: errs.append(f"Celda {i}: la portadora coincide con otra celda")
+            carriers.add(cr)
+        try:
+            if not 0 <= int(x.get("colour_code", 1)) <= 63: errs.append(f"Celda {i}: colour code 0–63")
+        except Exception: errs.append(f"Celda {i}: colour code no válido")
+    return errs
+
 def validate(c):
-    errs = []
+    errs = multicell_errors(c)
     for p in c.get("profiles", []):
         for k, v in (p.get("timers") or {}).items():
             if ("timers", k) in RANGES:
@@ -1397,6 +1428,17 @@ def build_engine_toml(cfg):
               f"backhaul_hysteresis_secs = {int(tm['backhaul_hysteresis_secs'])}"]
         for k, v in c["brew_features"].items(): L.append(f"{k} = {_tv(bool(v))}")
     L += services_toml(c["services"])
+    mc = c.get("multicell") or {}
+    if mc.get("enabled"):
+        for x in mc.get("cells", []):
+            xdl = int(x["dl_freq_hz"]); xdx = int(x.get("duplex_hz", dx))
+            L += ["", "[[cells]]", f"id = {int(x['id'])}", f"enabled = {_tv(bool(x.get('enabled', True)))}",
+                  "", "[cells.cell_info]",
+                  f"main_carrier = {int(round((xdl - off - 400_000_000) / 25_000))}",
+                  f"colour_code = {int(x.get('colour_code', cell['colour_code']))}"]
+            if int(x.get("location_area") or 0) > 0: L.append(f"location_area = {int(x['location_area'])}")
+            L += ["", "[cells.soapysdr]", f"device = {_tv(str(x['device']).strip())}", f"tx_freq = {xdl}", f"rx_freq = {xdl + xdx}"]
+            if x.get("ppm_err") not in (None, ""): L.append(f"ppm_err = {float(x['ppm_err'])}")
     extra = (c["advanced"].get("extra_toml") or "").strip()
     if extra: L += ["", "# ---- TOML extra (Ajustes > Avanzado)", extra]
     return "\n".join(L) + "\n"
@@ -2011,6 +2053,9 @@ class Handler(BaseHTTPRequestHandler):
             snap["health"] = HL.info() if HL else None
             snap["care"] = CARE.status()
             snap["update"] = {"available": UPD.info()["available"]} if UPD else None
+            w = self.cfg.data["web"]
+            snap["setup"] = {"done": bool(self.cfg.data["setup"].get("done")),
+                             "default_pass": w["admin_pass_sha256"] == hashlib.sha256(b"eastation").hexdigest()}
             snap["rf"] = {k: v for k, v in S.rf.items() if k != "tx_visual"}
             return self._send(200, snap)
         if p == "/api/log":
@@ -2035,6 +2080,23 @@ class Handler(BaseHTTPRequestHandler):
                 ok, err, nets = WIFI.scan(parse_qs(u.query).get("rescan", ["0"])[0] == "1"); st["networks"] = nets
                 if not ok: st["scan_error"] = err
             return self._send(200, st)
+        if p == "/api/sdr/find":
+            if not self._auth(): return
+            if self.demo:
+                return self._send(200, {"ok": True, "devices": [{"driver": "sx", "label": "SXceiver (SX1255)", "args": "driver=sx"},
+                                                               {"driver": "lime", "label": "LimeSDR Mini", "serial": "1D3AC..", "args": "driver=lime,serial=1D3AC"}]})
+            ok, out = _run(["SoapySDRUtil", "--find"], 30)
+            devs, cur = [], None
+            for line in out.splitlines():
+                line = line.strip()
+                if line.startswith("Found device"): cur = {}; devs.append(cur); continue
+                if cur is not None and "=" in line:
+                    k, v = [x.strip() for x in line.split("=", 1)]; cur[k] = v
+            res = []
+            for d in devs:
+                drv = d.get("driver", "?"); args = f"driver={drv}" + (f",serial={d['serial']}" if d.get("serial") else "")
+                res.append({"driver": drv, "label": d.get("label") or d.get("product") or drv, "serial": d.get("serial", ""), "args": args})
+            return self._send(200, {"ok": ok or bool(res), "devices": res, "error": None if ok else out[-160:]})
         if p == "/api/terminal":
             qs = parse_qs(u.query); issi = qs.get("issi", [""])[0]
             try: hours = max(1, min(720, int(qs.get("hours", ["24"])[0])))
@@ -2237,6 +2299,74 @@ class Handler(BaseHTTPRequestHandler):
                 with S.lock: S.sds_today += 1
                 S.emit("sds", issi="", callsign="Panel", dst=("TG " if group else "") + dest, text=text, source="panel")
             return self._send(200 if ok else 503, {"ok": ok, "msg": "SDS enviado" if ok else msg, "error": None if ok else msg})
+        if p == "/api/setup/skip":
+            self.cfg.data["setup"]["done"] = True
+            if not self.demo: self.cfg.save()
+            return self._send(200, {"ok": True})
+        if p == "/api/setup":
+            d = body; c = self.cfg.data
+            pw = str(d.get("password", ""))
+            if pw:
+                if len(pw) < 6 or pw == "eastation": return self._send(400, {"ok": False, "error": "la contraseña del panel: mínimo 6 caracteres y distinta de la de fábrica"})
+            elif c["web"]["admin_pass_sha256"] == hashlib.sha256(b"eastation").hexdigest():
+                return self._send(400, {"ok": False, "error": "hay que cambiar la contraseña de fábrica del panel"})
+            st = d.get("station") or {}; rf = d.get("rf") or {}; nw = d.get("network") or {}
+            try:
+                new = json.loads(json.dumps(c))
+                new["station"].update({"callsign": str(st.get("callsign", "")).upper().strip()[:12], "name": str(st.get("name", "EA Station"))[:40],
+                                       "location": str(st.get("location", ""))[:60], "lat": float(st.get("lat") or 0), "lon": float(st.get("lon") or 0)})
+                new["rf"].update({"device": str(rf.get("device", "")).strip()[:200], "dl_freq_hz": int(rf["dl_freq_hz"]),
+                                  "duplex_hz": int(rf["duplex_hz"]), "ppm_err": float(rf.get("ppm_err") or 0), "enabled": bool(rf.get("enabled"))})
+                if not 380_000_000 <= new["rf"]["dl_freq_hz"] <= 480_000_000: raise ValueError("la frecuencia DL debe estar en la banda de 400 MHz")
+                idx = DUPLEX_400.get(abs(new["rf"]["duplex_hz"]))
+                if idx is not None: new["cell"]["duplex_spacing"] = idx
+                tgs = [int(t) for t in re.split(r"[\s,;]+", str(nw.get("talkgroups", ""))) if t.strip().isdigit()]
+                if nw.get("host"):
+                    self.cfg.data = new
+                    prof = self.cfg.upsert_profile({"id": "mi-core", "name": str(nw.get("name") or "Mi core"), "core_host": nw["host"],
+                        "core_port": int(nw.get("port") or 443), "core_tls": bool(nw.get("tls", True)), "mcc": int(nw.get("mcc") or 901),
+                        "mnc": int(nw.get("mnc") or 1), "core_user": str(nw.get("user", "")), "core_pass": str(nw.get("pass", "")), "talkgroups": tgs})
+                    self.cfg.activate_profile(prof["id"]); new = self.cfg.data
+            except (ValueError, KeyError, TypeError) as e:
+                self.cfg.data = c; return self._send(400, {"ok": False, "error": "datos no válidos: " + str(e)})
+            errs = validate(new)
+            if errs: self.cfg.data = c; return self._send(400, {"ok": False, "error": "; ".join(errs)})
+            if pw: new["web"]["admin_pass_sha256"] = hashlib.sha256(pw.encode()).hexdigest()
+            new["setup"]["done"] = True; self.cfg.data = new
+            osmsg = ""
+            ospw = str(d.get("os_password", ""))
+            if ospw and not self.demo:
+                import pwd
+                try:
+                    user = next(u.pw_name for u in pwd.getpwall() if u.pw_uid == 1000)
+                    r = subprocess.run(["chpasswd"], input=f"{user}:{ospw}\n", capture_output=True, text=True, timeout=10)
+                    osmsg = f" Contraseña de {user} cambiada." if r.returncode == 0 else " No se pudo cambiar la contraseña del usuario Linux."
+                except StopIteration: osmsg = " No hay usuario Linux con uid 1000."
+            if self.demo: return self._send(200, {"ok": True, "msg": "demo"})
+            self.cfg.save(); ok, msg = render_engine_config(self.cfg)
+            if ok: ok, msg = systemctl("restart", c["engine"]["unit"])
+            S.emit("config", text="Asistente terminado")
+            return self._send(200 if ok else 500, {"ok": ok, "msg": ("Configuración guardada. " + msg + osmsg) if ok else msg})
+        if p == "/api/multicell":
+            mc = {"enabled": bool(body.get("enabled")), "cells": []}
+            try:
+                for x in body.get("cells", []):
+                    mc["cells"].append({"id": int(x["id"]), "enabled": bool(x.get("enabled", True)), "device": str(x.get("device", "")).strip()[:200],
+                                        "dl_freq_hz": int(round(float(x["dl_mhz"]) * 1e6)),
+                                        "duplex_hz": int(round(float(x.get("duplex_mhz", self.cfg.data["rf"]["duplex_hz"] / 1e6)) * 1e6)),
+                                        "colour_code": int(x.get("colour_code") or self.cfg.data["cell"]["colour_code"]),
+                                        "location_area": int(x.get("location_area") or 0),
+                                        "ppm_err": float(x["ppm_err"]) if str(x.get("ppm_err", "")).strip() else ""})
+            except (ValueError, KeyError, TypeError) as e:
+                return self._send(400, {"ok": False, "error": "datos de celda no válidos: " + str(e)})
+            old = self.cfg.data["multicell"]; self.cfg.data["multicell"] = mc
+            errs = validate(self.cfg.data)
+            if errs: self.cfg.data["multicell"] = old; return self._send(400, {"ok": False, "error": "; ".join(errs)})
+            if self.demo: return self._send(200, {"ok": True, "msg": "demo: no se aplica"})
+            self.cfg.save(); ok, msg = render_engine_config(self.cfg)
+            if ok: ok, msg = apply_engine(self.cfg)
+            S.emit("config", text=("Varias celdas: " + ("activado" if mc["enabled"] else "desactivado") + ". " + msg))
+            return self._send(200 if ok else 500, {"ok": ok, "msg": msg})
         if p == "/api/services":
             sec = body.get("section"); sv = self.cfg.data["services"]
             if sec not in sv: return self._send(400, {"ok": False, "error": "servicio"})

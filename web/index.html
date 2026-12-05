@@ -332,6 +332,7 @@ span.ok,b.ok{color:var(--ok)}span.warn{color:var(--warn)}b.crit,span.crit{color:
   <h1 id="vTitle">Inicio</h1>
   <div class="hspace"></div>
   <span class="chip" id="profChip" title="Perfil de conexión activo">⇄ <span id="profTxt">—</span></span>
+  <span class="chip crit" id="passWarn" hidden style="cursor:pointer" title="Sistema → Contraseña del panel">⚠ Contraseña de fábrica</span>
   <span class="chip" id="hlChip" hidden style="cursor:pointer" title="Ver en Sistema"></span>
   <span class="chip" id="brewChip" hidden><span class="dot" id="brewDot"></span>Brew</span>
   <span class="chip"><span class="dot" id="engDot"></span><span id="engTxt">—</span></span>
@@ -437,6 +438,13 @@ span.ok,b.ok{color:var(--ok)}span.warn{color:var(--warn)}b.crit,span.crit{color:
       <span class="hint">SXceiver: RX lna/pga, TX dac/mixer. Sin etapas = valores por defecto del driver.</span>
       <div class="btns"><button class="btn p" data-save="hw">Guardar y aplicar</button></div>
     </div>
+  </div>
+  <div class="card" style="margin-top:14px"><h3>Varias celdas / varios SDR <span class="tagx" style="margin-left:6px">EXPERIMENTAL</span></h3>
+    <div class="hint">Añade más celdas, cada una con su propio SDR y su portadora. El motor las enlaza: las llamadas de grupo llegan a todas y los walkies pueden pasar de una a otra. Necesita un SDR por celda y que la celda principal tenga su <span class="mono">device</span> en Hardware RF. Viene <b>desactivado</b>.</div>
+    <label class="sw" style="margin-top:10px"><input type="checkbox" id="mcEn"><span>Activar varias celdas</span></label>
+    <div id="mcBox" style="overflow-x:auto;margin-top:8px"><table><thead><tr><th>Id</th><th>Activa</th><th>SDR (device)</th><th>DL (MHz)</th><th>Dúplex (MHz)</th><th>Colour code</th><th>Location area</th><th>PPM</th><th></th></tr></thead><tbody id="mcRows"></tbody></table>
+      <div class="hint" style="margin-top:6px">Location area vacío = la de la celda principal (los walkies cambian de celda sin registrarse). Portadoras siempre distintas. Ids del 1 al 7.</div></div>
+    <div class="btns"><button class="btn" id="mcAdd">Añadir celda</button><button class="btn p" id="mcSave">Guardar y aplicar</button></div>
   </div>
 </section>
 
@@ -706,6 +714,7 @@ span.ok,b.ok{color:var(--ok)}span.warn{color:var(--warn)}b.crit,span.crit{color:
         <button class="btn d" data-svc="stop" title="Para la radio; el panel sigue funcionando">Suspender BTS</button>
       </div>
       <div class="btns"><button class="btn d" id="reboot">Reiniciar Raspberry</button><button class="btn d" id="poweroff">Apagar Raspberry</button></div>
+      <div class="btns"><button class="btn" id="wizBtn">Abrir el asistente de puesta en marcha</button></div>
       <h3 style="margin-top:18px">Contraseña del panel</h3>
       <label>Nueva contraseña<input id="newPass" type="password" autocomplete="new-password"></label>
       <div class="btns"><button class="btn" id="setPass">Cambiar</button></div>
@@ -770,6 +779,12 @@ span.ok,b.ok{color:var(--ok)}span.warn{color:var(--warn)}b.crit,span.crit{color:
 </main>
 </div>
 
+<div class="modal" id="wiz"><div class="card" style="width:min(640px,94vw);max-height:92vh;overflow:auto">
+  <h3>Asistente de puesta en marcha <span class="r hint" id="wzStep"></span></h3>
+  <div id="wzBody"></div>
+  <div class="hint" id="wzErr" style="color:var(--bad);margin-top:8px"></div>
+  <div class="btns"><button class="btn" id="wzBack">Atrás</button><button class="btn p" id="wzNext">Siguiente</button><span style="flex:1"></span><button class="btn" id="wzSkip" style="opacity:.7">Hacerlo más tarde</button></div>
+</div></div>
 <div class="modal" id="login"><div class="card"><h3>Acceso administrador</h3>
   <label>Usuario<input id="lUser" value="admin"></label>
   <label style="margin-top:10px">Contraseña<input id="lPass" type="password"></label>
@@ -933,7 +948,8 @@ function hlRender(){const h=ST.health,ch=$('#hlChip');
   const st=T.length>1?W/(T.length-1):W,pts=T.map((v,i)=>(i*st).toFixed(1)+','+y(v).toFixed(1)).join(' ');
   sv.setAttribute('viewBox',`0 0 ${W} ${H}`);
   sv.innerHTML=ln(h.temp_warn,'var(--warn)')+ln(h.temp_crit,'var(--bad)')+(T.length>1?`<polyline points="${pts}" fill="none" stroke="var(--acc)" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round"/>`:`<text x="4" y="${H/2}" fill="var(--dim)" font-size="11">Recogiendo datos…</text>`)}
-$('#hlChip').onclick=()=>go('sys');
+$('#hlChip').onclick=()=>go('sys');$('#passWarn').onclick=()=>{go('sys');$('#newPass').focus()};
+$('#wizBtn')&&($('#wizBtn').onclick=()=>{WZ.shown=false;wzOpen()});
 $('#hlSave').onclick=()=>post('api/health/settings',{temp_warn:+$('#hlW').value,temp_crit:+$('#hlC').value});
 const MB=b=>b==null?'—':b<1e6?Math.round(b/1e3)+' kB':(b/1e6).toFixed(1)+' MB';
 function careRender(){const c=ST.care;if(!c)return;const y=(b,t,f,cl)=>`<span class="${b?'ok':cl||'warn'}">${b?t:f}</span>`;
@@ -955,6 +971,8 @@ $('#sdL2r').onclick=()=>{if(confirmBox('Se descargará e instalará log2ram. Des
 $('#wdOn').onclick=()=>careAct('watchdog_on');
 $('#wdOff').onclick=()=>{if(confirmBox('¿Desactivar el watchdog?'))careAct('watchdog_off')};
 function sys(){const s=ST.system||{};hlRender();careRender();
+  if(ST.setup&&!ST.setup.done)wzOpen();
+  $('#passWarn').hidden=!(ST.setup&&ST.setup.done&&ST.setup.default_pass);
   $('#updDot').hidden=!(ST.update&&ST.update.available);
   const r=ST.radioid;if(r){$('#ridSt').textContent=(r.enabled?'':'desactivada · ')+(r.count?r.count.toLocaleString('es-ES')+' indicativos · ':'')+r.status+(r.updated?' · '+new Date(r.updated*1000).toLocaleString('es-ES'):'');
     if(!sys._rid){sys._rid=1;$('#ridUrl').value=r.url||'';$('#ridH').value=r.refresh_hours||24;$('#ridEn').checked=!!r.enabled}}
@@ -967,7 +985,7 @@ function sys(){const s=ST.system||{};hlRender();careRender();
 setInterval(()=>{const o=$('#onair');if(o._since){const d=$('#dur');if(d)d.textContent=(Date.now()/1000-o._since).toFixed(1)+' s'}},100);
 
 /* ---------- formularios ---------- */
-function fillForms(){const c=CFG;svFill();$('#sLat').value=c.station.lat||'';$('#sLon').value=c.station.lon||'';
+function fillForms(){const c=CFG;svFill();mcFill();$('#sLat').value=c.station.lat||'';$('#sLon').value=c.station.lon||'';
   $('#fDl').value=mhz(c.rf.dl_freq_hz);$('#fDxi').value=c.cell.duplex_spacing??7;$('#fDx').value=(c.rf.duplex_hz/1e6).toFixed(3);$('#fOff').value=c.cell.freq_offset;
   $('#rEn').checked=!!c.rf.enabled;$('#rDev').value=c.rf.device||'';$('#rPpm').value=c.rf.ppm_err;$('#rSr').value=c.rf.sample_rate||0;
   $('#rRxa').value=c.rf.rx_antenna||'';$('#rTxa').value=c.rf.tx_antenna||'';
@@ -1294,6 +1312,68 @@ $('#dgTg').onfocus=()=>{$('#dgList').innerHTML=((CFG||{}).talkgroups||[]).map(t=
 $('#tmKick').onclick=()=>{if(confirmBox('¿Expulsar este terminal ahora? Podrá volver a registrarse.'))tmAct('kick')};
 $('#tmAllow').onclick=()=>tmAct((CFG.cell.issi_whitelist||[]).map(String).includes(TM_SEL)?'unallow':'allow');
 $('#tmBlock').onclick=()=>tmAct((CFG.cell.issi_blocklist||[]).map(String).includes(TM_SEL)?'unblock':'block');
+
+/* ---------- varias celdas ---------- */
+let MC=[];
+function mcFill(){const m=(CFG||{}).multicell||{enabled:false,cells:[]};$('#mcEn').checked=!!m.enabled;
+  MC=(m.cells||[]).map(x=>({id:x.id,enabled:x.enabled!==false,device:x.device||'',dl_mhz:(x.dl_freq_hz/1e6).toFixed(4),duplex_mhz:((x.duplex_hz??CFG.rf.duplex_hz)/1e6).toFixed(3),colour_code:x.colour_code??'',location_area:x.location_area||'',ppm_err:x.ppm_err??''}));mcRows()}
+function mcRows(){$('#mcBox').style.opacity=$('#mcEn').checked?1:.5;
+  $('#mcRows').innerHTML=MC.map((x,i)=>`<tr><td><input type="number" min="1" max="7" value="${x.id}" data-mc="${i}:id" style="width:60px"></td><td><input type="checkbox" ${x.enabled?'checked':''} data-mc="${i}:enabled"></td>
+    <td><input value="${esc(x.device)}" placeholder="driver=lime,serial=…" data-mc="${i}:device" style="min-width:180px"></td><td><input value="${esc(x.dl_mhz)}" data-mc="${i}:dl_mhz" style="width:100px"></td>
+    <td><input value="${esc(x.duplex_mhz)}" data-mc="${i}:duplex_mhz" style="width:90px"></td><td><input type="number" value="${esc(x.colour_code)}" data-mc="${i}:colour_code" style="width:70px"></td>
+    <td><input type="number" value="${esc(x.location_area)}" data-mc="${i}:location_area" style="width:80px"></td><td><input value="${esc(x.ppm_err)}" data-mc="${i}:ppm_err" style="width:70px"></td>
+    <td><button class="btn d" style="padding:4px 10px" data-mcd="${i}">✕</button></td></tr>`).join('')||'<tr><td colspan="9" class="hint">Ninguna celda extra</td></tr>';
+  $$('[data-mc]').forEach(e=>e.oninput=e.onchange=()=>{const [i,k]=e.dataset.mc.split(':');MC[+i][k]=e.type==='checkbox'?e.checked:e.value});
+  $$('[data-mcd]').forEach(e=>e.onclick=()=>{MC.splice(+e.dataset.mcd,1);mcRows()})}
+$('#mcEn').onchange=mcRows;
+$('#mcAdd').onclick=()=>{const used=MC.map(x=>+x.id),id=[1,2,3,4,5,6,7].find(n=>!used.includes(n));if(!id){toast('Máximo 7 celdas extra');return}
+  MC.push({id,enabled:true,device:'',dl_mhz:((CFG.rf.dl_freq_hz+25000*id)/1e6).toFixed(4),duplex_mhz:(CFG.rf.duplex_hz/1e6).toFixed(3),colour_code:CFG.cell.colour_code,location_area:'',ppm_err:''});mcRows()};
+$('#mcSave').onclick=async()=>{if($('#mcEn').checked&&!confirmBox('Varias celdas es experimental. Se reiniciará la BTS. ¿Seguir?'))return;
+  if(await post('api/multicell',{enabled:$('#mcEn').checked,cells:MC.map(x=>({...x,id:+x.id,colour_code:+x.colour_code||undefined,location_area:+x.location_area||0}))})){CFG=null;fetchState()}};
+
+/* ---------- asistente ---------- */
+let WZ={i:0,d:null,shown:false};
+const WZ_STEPS=['acceso','claves','estacion','sdr','radio','red','fin'];
+function wzOpen(){if(WZ.shown||DEMO)return;WZ.shown=true;const c=CFG||ST.config;
+  WZ.d={user:'admin',cur:'eastation',pw:'',pw2:'',ospw:'',callsign:c.station.callsign==='N0CALL'?'':c.station.callsign,name:c.station.name,location:c.station.location,lat:c.station.lat||'',lon:c.station.lon||'',
+    device:c.rf.device||'driver=sx',dl:(c.rf.dl_freq_hz/1e6).toFixed(4),dx:(c.rf.duplex_hz/1e6).toFixed(3),ppm:c.rf.ppm_err||0,enable:true,
+    host:c.network.core_host||'',port:c.network.core_port||443,tls:c.network.core_tls!==false,nuser:c.network.core_user||'',npass:'',mcc:c.network.mcc,mnc:c.network.mnc,tgs:(c.talkgroups||[]).join(', '),devs:null};
+  WZ.i=AUTH?1:0;wzShow();$('#wiz').classList.add('on')}
+const wzIn=(k,l,attr='',h='')=>`<label>${l}<input data-wz="${k}" value="${esc(WZ.d[k])}" ${attr}>${h?`<span class="hint">${h}</span>`:''}</label>`;
+function wzShow(){const d=WZ.d,st=WZ_STEPS[WZ.i];$('#wzStep').textContent=(WZ.i+1)+' / '+WZ_STEPS.length;$('#wzErr').textContent='';
+  $('#wzBack').hidden=WZ.i===0;$('#wzNext').textContent=st==='fin'?'Terminar y aplicar':'Siguiente';
+  const B={acceso:`<p>Bienvenido a <b>EA Station</b>. En unos pasos dejamos la BTS lista. Entra con la cuenta del panel (de fábrica: <span class="mono">admin</span> / <span class="mono">eastation</span>).</p><div class="form">${wzIn('user','Usuario')}${wzIn('cur','Contraseña','type="password"')}</div>`,
+    claves:`<p>Cambia la contraseña de fábrica del panel${ST.setup&&ST.setup.default_pass?' (<b>obligatorio</b>)':''}. Mínimo 6 caracteres.</p><div class="form">${wzIn('pw','Nueva contraseña del panel','type="password" autocomplete="new-password"')}${wzIn('pw2','Repítela','type="password" autocomplete="new-password"')}</div>
+      <p class="hint" style="margin-top:10px">Opcional: nueva contraseña del usuario de la Raspberry (el de SSH).</p><div class="form">${wzIn('ospw','Contraseña SSH (opcional)','type="password" autocomplete="new-password"')}</div>`,
+    estacion:`<div class="form">${wzIn('callsign','Indicativo','style="text-transform:uppercase"')}${wzIn('name','Nombre de la estación')}${wzIn('location','Ubicación','','p. ej. Palma del Río')}<span></span>${wzIn('lat','Latitud','type="number" step="any"')}${wzIn('lon','Longitud','type="number" step="any"')}</div>`,
+    sdr:`<p>Elige el SDR. Pulsa <b>Buscar</b> para ver los conectados o escríbelo a mano.</p><div class="btns" style="margin-top:0"><button class="btn" id="wzFind">Buscar SDR</button></div><div class="list" id="wzDevs">${(d.devs||[]).map((x,i)=>`<label class="row" style="flex-direction:row;cursor:pointer"><input type="radio" name="wzdev" value="${i}" ${x.args===d.device?'checked':''}><div class="main"><b>${esc(x.label)}</b><div class="sub mono">${esc(x.args)}</div></div></label>`).join('')}</div><div class="form">${wzIn('device','Dispositivo (device)','spellcheck="false"','SXceiver: driver=sx · LimeSDR: driver=lime')}</div>`,
+    radio:`<div class="form">${wzIn('dl','Frecuencia de bajada DL (MHz)','inputmode="decimal"','La que escuchan los walkies')}${wzIn('dx','Dúplex (MHz)','inputmode="decimal"','UL = DL + dúplex. Estándar: −10, −7, −8, −5, −9,5 o 0')}${wzIn('ppm','Corrección PPM','inputmode="decimal"')}</div>
+      <label class="sw" style="margin-top:10px"><input type="checkbox" data-wz="enable" ${d.enable?'checked':''}><span>Poner la radio en el aire al terminar</span></label>`,
+    red:`<p>Servidor Brew (core TETRA) al que se conecta la BTS. Si aún no tienes, déjalo vacío.</p><div class="form">${wzIn('host','Servidor','spellcheck="false"','p. ej. brewcore.midominio.net')}${wzIn('port','Puerto','type="number"')}${wzIn('nuser','Usuario (ISSI de la BTS)')}${wzIn('npass','Clave','type="password"')}${wzIn('mcc','MCC','type="number"')}${wzIn('mnc','MNC','type="number"')}${wzIn('tgs','Talkgroups','','separados por comas')}</div>
+      <label class="sw" style="margin-top:10px"><input type="checkbox" data-wz="tls" ${d.tls?'checked':''}><span>Conexión segura (TLS)</span></label>`,
+    fin:`<p>Resumen:</p><div class="hlst"><span class="k">Estación</span><span>${esc(d.callsign)} · ${esc(d.name)}</span><span class="k">SDR</span><span class="mono">${esc(d.device)}</span>
+      <span class="k">Frecuencias</span><span>DL ${esc(d.dl)} · UL ${(parseFloat(d.dl)+parseFloat(d.dx)).toFixed(4)} MHz</span><span class="k">Brew</span><span>${d.host?esc(d.host+':'+d.port):'sin servidor'}</span>
+      <span class="k">Radio</span><span>${d.enable?'en el aire al terminar':'apagada'}</span></div><p class="hint" style="margin-top:10px">Al terminar se guarda todo y se reinicia la BTS. Todo se puede cambiar después en el panel.</p>`}[st];
+  $('#wzBody').innerHTML=B;
+  $$('[data-wz]').forEach(e=>e.oninput=e.onchange=()=>{WZ.d[e.dataset.wz]=e.type==='checkbox'?e.checked:e.value});
+  $$('[name=wzdev]').forEach(e=>e.onchange=()=>{WZ.d.device=d.devs[+e.value].args;$('[data-wz=device]').value=WZ.d.device});
+  const f=$('#wzFind');if(f)f.onclick=async()=>{f.textContent='Buscando…';try{const r=await fetch('api/sdr/find',{headers:{'Authorization':'Basic '+AUTH}});const j=await r.json();d.devs=j.devices||[];
+    if(!d.devs.length)toast('No se encontró ningún SDR'+(j.error?': '+j.error:''));}catch(e){}wzShow()}}
+async function wzNext(){const d=WZ.d,st=WZ_STEPS[WZ.i],err=m=>{$('#wzErr').textContent=m;return false};
+  if(st==='acceso'){const a=btoa(d.user+':'+d.cur);const r=await fetch('api/login',{method:'POST',headers:{'Authorization':'Basic '+a}});if(!r.ok)return err('Usuario o contraseña incorrectos');AUTH=a;sessionStorageSet('ea_auth',AUTH)}
+  if(st==='claves'){if((d.pw||ST.setup.default_pass)&&(d.pw.length<6||d.pw==='eastation'))return err('La contraseña debe tener 6 caracteres o más y no puede ser la de fábrica');if(d.pw!==d.pw2)return err('Las contraseñas no coinciden')}
+  if(st==='estacion'&&!d.callsign.trim())return err('Pon tu indicativo');
+  if(st==='radio'){const f=parseFloat(String(d.dl).replace(',','.'));if(!(f>=380&&f<=480))return err('La frecuencia DL debe estar entre 380 y 480 MHz')}
+  if(st==='fin'){const n=v=>parseFloat(String(v).replace(',','.'));
+    const body={password:d.pw,os_password:d.ospw,station:{callsign:d.callsign,name:d.name,location:d.location,lat:n(d.lat)||0,lon:n(d.lon)||0},
+      rf:{device:d.device,dl_freq_hz:Math.round(n(d.dl)*1e6),duplex_hz:Math.round(n(d.dx)*1e6),ppm_err:n(d.ppm)||0,enabled:d.enable},
+      network:{host:d.host.trim(),port:+d.port||443,tls:d.tls,user:d.nuser,pass:d.npass,mcc:+d.mcc,mnc:+d.mnc,talkgroups:d.tgs}};
+    $('#wzNext').disabled=true;const r=await fetch('api/setup',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Basic '+AUTH},body:JSON.stringify(body)});
+    const j=await r.json().catch(()=>({}));$('#wzNext').disabled=false;if(!j.ok)return err(j.error||j.msg||'Error');
+    if(d.pw){AUTH=btoa(d.user+':'+d.pw);sessionStorageSet('ea_auth',AUTH)}$('#wiz').classList.remove('on');toast(j.msg||'Hecho ✓');CFG=null;fetchState();return}
+  WZ.i++;wzShow()}
+$('#wzNext').onclick=wzNext;$('#wzBack').onclick=()=>{WZ.i=Math.max(0,WZ.i-1);wzShow()};
+$('#wzSkip').onclick=async()=>{$('#wiz').classList.remove('on');if(AUTH)await fetch('api/setup/skip',{method:'POST',headers:{'Authorization':'Basic '+AUTH}})};
 
 /* ---------- servicios ---------- */
 const SV_DEF={
