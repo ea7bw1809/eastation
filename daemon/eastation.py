@@ -17,7 +17,7 @@ import threading, time, collections
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
 
-VERSION = "0.9.3"
+VERSION = "0.10.0"
 ETC = "/etc/eastation"
 MASK = "••••"
 PROFILE_NET_KEYS = ("mcc", "mnc", "core_host", "core_port", "core_tls", "core_user", "core_pass")
@@ -80,6 +80,181 @@ def zona_de(cs):
     cs = str(cs or "").upper(); m = re.match(r"^(?:E[A-H]|A[M-O])(\d)", cs)
     return ZONAS_EA.get(m.group(1), "") if m else ""
 
+# ----------------------------------------------------------------- países
+# iso2, nombre en español, nombres en inglés (los de RadioID), prefijos de DMR ID (MCC)
+PAISES = [
+    ("es", "España", ("Spain",), (214,)), ("pt", "Portugal", ("Portugal",), (268,)),
+    ("fr", "Francia", ("France",), (208,)), ("it", "Italia", ("Italy",), (222,)),
+    ("de", "Alemania", ("Germany",), (262, 263, 264, 265)), ("gb", "Reino Unido", ("United Kingdom", "England", "Scotland", "Wales", "Northern Ireland"), (234, 235)),
+    ("ie", "Irlanda", ("Ireland",), (272,)), ("be", "Bélgica", ("Belgium",), (206,)),
+    ("nl", "Países Bajos", ("Netherlands", "The Netherlands"), (204,)), ("lu", "Luxemburgo", ("Luxembourg",), (270,)),
+    ("ch", "Suiza", ("Switzerland",), (228,)), ("at", "Austria", ("Austria",), (232,)),
+    ("pl", "Polonia", ("Poland",), (260,)), ("cz", "Chequia", ("Czech Republic", "Czechia"), (230,)),
+    ("sk", "Eslovaquia", ("Slovakia", "Slovak Republic"), (231,)), ("hu", "Hungría", ("Hungary",), (216,)),
+    ("ro", "Rumanía", ("Romania",), (226,)), ("bg", "Bulgaria", ("Bulgaria",), (284,)),
+    ("gr", "Grecia", ("Greece",), (202,)), ("hr", "Croacia", ("Croatia",), (219,)),
+    ("si", "Eslovenia", ("Slovenia",), (293,)), ("rs", "Serbia", ("Serbia",), (220,)),
+    ("ba", "Bosnia y Herzegovina", ("Bosnia and Herzegovina", "Bosnia and Hercegovina"), (218,)),
+    ("me", "Montenegro", ("Montenegro",), (297,)), ("mk", "Macedonia del Norte", ("North Macedonia", "Macedonia"), (294,)),
+    ("al", "Albania", ("Albania",), (276,)), ("cy", "Chipre", ("Cyprus",), (280,)),
+    ("mt", "Malta", ("Malta",), (278,)), ("dk", "Dinamarca", ("Denmark",), (238,)),
+    ("se", "Suecia", ("Sweden",), (240,)), ("no", "Noruega", ("Norway",), (242,)),
+    ("fi", "Finlandia", ("Finland",), (244,)), ("is", "Islandia", ("Iceland",), (274,)),
+    ("ee", "Estonia", ("Estonia",), (248,)), ("lv", "Letonia", ("Latvia",), (247,)),
+    ("lt", "Lituania", ("Lithuania",), (246,)), ("ua", "Ucrania", ("Ukraine",), (255,)),
+    ("by", "Bielorrusia", ("Belarus",), (257,)), ("md", "Moldavia", ("Moldova",), (259,)),
+    ("ru", "Rusia", ("Russia", "Russian Federation"), (250,)), ("tr", "Turquía", ("Turkey", "Türkiye"), (286,)),
+    ("ad", "Andorra", ("Andorra",), (213,)), ("mc", "Mónaco", ("Monaco",), (212,)),
+    ("sm", "San Marino", ("San Marino",), (292,)), ("va", "Vaticano", ("Vatican", "Vatican City"), (225,)),
+    ("gi", "Gibraltar", ("Gibraltar",), (266,)), ("li", "Liechtenstein", ("Liechtenstein",), (295,)),
+    ("fo", "Islas Feroe", ("Faroe Islands",), (288,)), ("il", "Israel", ("Israel",), (425,)),
+    ("ma", "Marruecos", ("Morocco",), (604,)), ("dz", "Argelia", ("Algeria",), (603,)),
+    ("tn", "Túnez", ("Tunisia",), (605,)), ("eg", "Egipto", ("Egypt",), (602,)),
+    ("za", "Sudáfrica", ("South Africa",), (655,)), ("us", "EE. UU.", ("United States",), (310, 311, 312, 313, 314, 315, 316, 317, 318, 319)),
+    ("ca", "Canadá", ("Canada",), (302,)), ("mx", "México", ("Mexico",), (334,)),
+    ("ar", "Argentina", ("Argentina", "Argentina Republic"), (722,)), ("br", "Brasil", ("Brazil",), (724,)),
+    ("cl", "Chile", ("Chile",), (730,)), ("uy", "Uruguay", ("Uruguay",), (748,)),
+    ("py", "Paraguay", ("Paraguay",), (744,)), ("bo", "Bolivia", ("Bolivia",), (736,)),
+    ("pe", "Perú", ("Peru",), (716,)), ("ec", "Ecuador", ("Ecuador",), (740,)),
+    ("co", "Colombia", ("Colombia",), (732,)), ("ve", "Venezuela", ("Venezuela",), (734,)),
+    ("cu", "Cuba", ("Cuba",), (368,)), ("do", "República Dominicana", ("Dominican Republic",), (370,)),
+    ("pr", "Puerto Rico", ("Puerto Rico",), (330,)), ("cr", "Costa Rica", ("Costa Rica",), (712,)),
+    ("pa", "Panamá", ("Panama",), (714,)), ("gt", "Guatemala", ("Guatemala",), (704,)),
+    ("sv", "El Salvador", ("El Salvador",), (706,)), ("hn", "Honduras", ("Honduras",), (708,)),
+    ("ni", "Nicaragua", ("Nicaragua",), (710,)), ("au", "Australia", ("Australia",), (505,)),
+    ("nz", "Nueva Zelanda", ("New Zealand",), (530,)), ("jp", "Japón", ("Japan",), (440, 441)),
+    ("kr", "Corea del Sur", ("Korea", "South Korea", "Korea Republic of"), (450,)), ("cn", "China", ("China",), (460,)),
+    ("tw", "Taiwán", ("Taiwan",), (466,)), ("hk", "Hong Kong", ("Hong Kong",), (454,)),
+    ("in", "India", ("India",), (404, 405)), ("th", "Tailandia", ("Thailand",), (520,)),
+    ("my", "Malasia", ("Malaysia",), (502,)), ("sg", "Singapur", ("Singapore",), (525,)),
+    ("id", "Indonesia", ("Indonesia",), (510,)), ("ph", "Filipinas", ("Philippines",), (515,)),
+    ("ae", "Emiratos Árabes", ("United Arab Emirates",), (424,)), ("sa", "Arabia Saudí", ("Saudi Arabia",), (420,)),
+]
+PAIS_ISO = {iso: es for iso, es, _, _ in PAISES}
+PAIS_EN = {en.lower(): iso for iso, _, ens, _ in PAISES for en in ens}
+PAIS_ES = {es.lower(): iso for iso, es, _, _ in PAISES}
+PAIS_ES.update({"inglaterra": "gb", "escocia": "gb", "gales": "gb", "irlanda del norte": "gb", "azores": "pt"})
+PAIS_MCC = {m: iso for iso, _, _, ms in PAISES for m in ms}
+
+def iso_de_issi(issi):
+    """País por el prefijo del DMR ID (7 dígitos, o 9 con sufijo de equipo)."""
+    s = str(issi or "")
+    return PAIS_MCC.get(int(s[:3])) if s.isdigit() and len(s) in (7, 8, 9) else None
+
+# ----------------------------------------------------------------- RadioID
+class RadioID:
+    """Base de datos de DMR ID (RadioID u otra fuente CSV) en SQLite.
+    Se descarga en segundo plano cada `refresh_hours`; las búsquedas no tocan internet."""
+    COLS = ("callsign", "first", "last", "city", "state", "country")
+
+    def __init__(self, cfg, path):
+        self.cfg = cfg; self.path = path; self.lock = threading.Lock(); self.db = None
+        self.cache = {}; self.busy = False; self.status = "sin datos"; self.count = 0
+        self.kick = threading.Event()
+        self.open()
+
+    @property
+    def c(self): return self.cfg.data["radioid"]
+
+    def open(self):
+        import sqlite3
+        with self.lock:
+            if self.db: self.db.close(); self.db = None
+            self.cache = {}
+            if os.path.isfile(self.path):
+                try:
+                    self.db = sqlite3.connect(self.path, check_same_thread=False)
+                    self.count = self.db.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+                    self.status = "lista"
+                except Exception as e:
+                    self.db = None; self.status = "error al abrir: " + str(e)
+
+    def info(self):
+        try: upd = os.path.getmtime(self.path)
+        except OSError: upd = None
+        return {"enabled": bool(self.c.get("enabled")), "url": self.c.get("url", ""),
+                "refresh_hours": self.c.get("refresh_hours"), "count": self.count,
+                "updated": upd, "status": "actualizando…" if self.busy else self.status}
+
+    def lookup(self, issi):
+        s = str(issi or "")
+        if not s.isdigit() or not self.c.get("enabled"): return None
+        with self.lock:
+            if s in self.cache: return self.cache[s]
+            if not self.db: return None
+            r = None
+            for k in ([s, s[:7]] if len(s) > 7 else [s]):     # 9 dígitos = DMR ID + nº de equipo
+                row = self.db.execute("SELECT callsign,first,last,city,state,country FROM users WHERE id=?",
+                                      (int(k),)).fetchone()
+                if row: r = dict(zip(self.COLS, row)); break
+            if len(self.cache) > 4000: self.cache.clear()
+            self.cache[s] = r
+            return r
+
+    def update(self):
+        """Descarga el CSV y reconstruye la base de datos (fichero nuevo + cambio atómico)."""
+        import csv, io, sqlite3, urllib.request
+        if self.busy: return False, "ya se está actualizando"
+        self.busy = True
+        tmp_csv, tmp_db = self.path + ".csv.part", self.path + ".part"
+        try:
+            os.makedirs(os.path.dirname(self.path), exist_ok=True)
+            req = urllib.request.Request(self.c["url"], headers={"User-Agent": "EAStation/" + VERSION})
+            with urllib.request.urlopen(req, timeout=120) as r, open(tmp_csv, "wb") as f:
+                shutil.copyfileobj(r, f, 1 << 16)
+            if os.path.exists(tmp_db): os.remove(tmp_db)
+            db = sqlite3.connect(tmp_db)
+            db.execute("CREATE TABLE users (id INTEGER PRIMARY KEY, callsign TEXT, first TEXT, last TEXT,"
+                       " city TEXT, state TEXT, country TEXT)")
+            n = 0
+            with open(tmp_csv, encoding="utf-8", errors="replace", newline="") as f:
+                rd = csv.reader(f); head = [h.strip().lower() for h in next(rd)]
+                def col(*keys, avoid=()):
+                    for i, h in enumerate(head):
+                        if any(k in h for k in keys) and not any(a in h for a in avoid): return i
+                    return None
+                idc = col("radio_id", "radio id", "dmr id", "dmrid")
+                ix = [idc if idc is not None else col("id", avoid=("valid",)),
+                      col("callsign", "call sign", "call", avoid=("type", "alert")),
+                      col("first", "name", avoid=("last",)), col("last", "surname"),
+                      col("city"), col("state", "province", "provincia"), col("country", "pais")]
+                if ix[0] is None or ix[1] is None: raise ValueError("el CSV no tiene columnas de ID e indicativo")
+                rows = []
+                for line in rd:
+                    try: rid = int(line[ix[0]])
+                    except (ValueError, IndexError): continue
+                    rows.append((rid, *[(line[i].strip() if i is not None and i < len(line) else "") for i in ix[1:]]))
+                    if len(rows) >= 5000:
+                        db.executemany("INSERT OR REPLACE INTO users VALUES (?,?,?,?,?,?,?)", rows); n += len(rows); rows = []
+                db.executemany("INSERT OR REPLACE INTO users VALUES (?,?,?,?,?,?,?)", rows); n += len(rows)
+            db.commit(); db.close()
+            if n < 1000: raise ValueError(f"solo {n} registros, no parece una lista de DMR ID")
+            os.replace(tmp_db, self.path)
+            self.open(); self.status = "lista"
+            S.emit("config", text=f"Base de datos DMR ID actualizada ({n} indicativos)")
+            return True, f"{n} indicativos"
+        except Exception as e:
+            self.status = "error: " + str(e)[:160]
+            return False, self.status
+        finally:
+            self.busy = False
+            for p in (tmp_csv, tmp_db):
+                try: os.remove(p)
+                except OSError: pass
+
+    def loop(self):
+        time.sleep(30)                          # dar tiempo a que haya red tras el arranque
+        while True:
+            c = self.c
+            if c.get("enabled"):
+                try: age = time.time() - os.path.getmtime(self.path)
+                except OSError: age = 1e12
+                if self.kick.is_set() or age > float(c.get("refresh_hours") or 24) * 3600:
+                    self.kick.clear(); ok, msg = self.update(); print("radioid:", ok, msg)
+            self.kick.wait(timeout=1800)
+
+RID = None
+
 DEFAULT_CFG = {
     "station": {"name": "EA Station", "callsign": "N0CALL", "location": "",
                 "lat": 0.0, "lon": 0.0},
@@ -115,6 +290,8 @@ DEFAULT_CFG = {
     # con {variables}; así sirve para cualquier diseño HMI (.tft).
     "nextion": NEXTION_EA8DLF,
     "talkgroups": [9, 214, 91],
+    # Base de datos de DMR ID: indicativo, nombre, ciudad y país de quien habla
+    "radioid": {"enabled": True, "url": "https://radioid.net/static/user.csv", "refresh_hours": 24},
     # Perfiles de conexión a distintos servidores Brew. Uno está activo.
     "profiles": [],
     "active_profile": "",
@@ -153,7 +330,7 @@ class State:
         self.calls_today = 0
         self.sds_today = 0
         self.subs = []                 # colas SSE
-        self.users = {}                # issi -> {callsign, name}
+        self.users = {}                # issi -> {callsign, name, region}  (users.csv, manda sobre RadioID)
         self.rf = {}                   # tx_visual / tx_quality / sdr_health del motor
         self.link = "sin conectar"     # estado del enlace con el motor
         self.link_ok = False
@@ -168,6 +345,8 @@ class State:
             except Exception: pass
 
     def emit(self, kind, **data):
+        if data.get("issi"):
+            for k, v in self.info(data["issi"]).items(): data.setdefault(k, v)
         ev = {"t": time.time(), "kind": kind, **data}
         with self.lock:
             self.events.appendleft(ev)
@@ -177,16 +356,31 @@ class State:
             try: q.append(ev)
             except Exception: pass
 
+    def info(self, issi):
+        """Datos de un ISSI: users.csv local > RadioID > prefijo del indicativo > prefijo del ID."""
+        s = str(issi or ""); u = self.users.get(s, {}); r = (RID.lookup(s) if RID else None) or {}
+        cs = u.get("callsign") or r.get("callsign") or s
+        name = u.get("name") or " ".join(x for x in (r.get("first"), r.get("last")) if x).strip()
+        city = r.get("city", ""); region = u.get("region") or r.get("state", "")
+        if region.lower() == city.lower(): region = ""
+        cc = (PAIS_EN.get((r.get("country") or "").lower()) or PAIS_ES.get(pais_de(cs).lower())
+              or iso_de_issi(s) or "")
+        country = PAIS_ISO.get(cc) or r.get("country") or pais_de(cs)
+        return {"callsign": cs, "name": name, "city": city, "region": region,
+                "country": country, "cc": cc, "dmr": bool(r)}
+
     def who(self, issi):
-        u = self.users.get(str(issi), {})
-        return u.get("callsign") or str(issi), u.get("name", "")
+        i = self.info(issi)
+        return i["callsign"], i["name"]
+
+    PUBLIC = ("name", "city", "region", "country", "cc", "dmr")
 
     # --- acciones del parser
     def register(self, issi, rssi=None):
-        cs, name = self.who(issi)
+        inf = self.info(issi); cs = inf["callsign"]
         with self.lock:
             t = self.terminals.setdefault(str(issi), {"issi": str(issi), "first": time.time()})
-            t.update(callsign=cs, name=name, last=time.time(), online=True)
+            t.update(inf, last=time.time(), online=True)
             if rssi is not None: t["rssi"] = rssi
         self.emit("register", issi=str(issi), callsign=cs)
 
@@ -197,12 +391,13 @@ class State:
         self.emit("deregister", issi=str(issi), callsign=self.who(issi)[0])
 
     def call_start(self, issi, gssi, ts=None, source="rf"):
-        cs, _ = self.who(issi) if issi else ("Red", "")
+        inf = self.info(issi) if issi else {"callsign": "Red"}; cs = inf["callsign"]
         with self.lock:
             if ts is None:
                 ts = next((n for n in (2, 3, 4) if self.timeslots[n] is None), 2)
             self.timeslots[ts] = {"use": "voz", "issi": str(issi or ""), "callsign": cs,
-                                  "gssi": str(gssi or "?"), "since": time.time(), "source": source}
+                                  "gssi": str(gssi or "?"), "since": time.time(), "source": source,
+                                  **{k: inf[k] for k in self.PUBLIC if k in inf}}
             self.calls_today += 1
             self.activity[-1] += 1
             if issi and str(issi) in self.terminals:
@@ -218,7 +413,7 @@ class State:
                     hit = (n, s); self.timeslots[n] = None; break
         if hit:
             n, s = hit
-            self.emit("call_end", ts=n, callsign=s["callsign"], gssi=str(gssi or s["gssi"]),
+            self.emit("call_end", ts=n, issi=s.get("issi", ""), callsign=s["callsign"], gssi=str(gssi or s["gssi"]),
                       dur=round(time.time() - s["since"], 1), source=s["source"])
 
     def sds(self, src, dst, text):
@@ -667,10 +862,10 @@ class EngineLink:
         elif t == "speaker_changed":
             info = S.calls.get(m.get("call_id"))
             if info and info[0]:
-                issi = str(m.get("speaker_issi")); cs, _ = S.who(issi)
+                issi = str(m.get("speaker_issi")); inf = S.info(issi); cs = inf["callsign"]
                 with S.lock:
                     slot = S.timeslots.get(info[0])
-                    if slot: slot.update(issi=issi, callsign=cs,
+                    if slot: slot.update({k: inf[k] for k in S.PUBLIC}, issi=issi, callsign=cs,
                                          source="rf" if S.terminals.get(issi, {}).get("online") else "red")
                 S.emit("speaker", issi=issi, callsign=cs, gssi=info[1], ts=info[0])
         elif t == "call_ended":
@@ -819,7 +1014,7 @@ class Nextion:
         return v
 
     def ev_vars(self, ev):
-        issi = str(ev.get("issi", "")); u = S.users.get(issi, {}); cs = ev.get("callsign", "")
+        issi = str(ev.get("issi", "")); u = S.info(issi) if issi else {}; cs = ev.get("callsign", "")
         src = "RED" if ev.get("source") == "red" else "RF"
         txt = str(ev.get("text", "")); n = int(self.c.get("sds_line_chars") or 30); lines = []
         for w in txt.split():
@@ -827,7 +1022,8 @@ class Nextion:
             else: lines.append(w[:n])
         d = {"callsign": cs, "name": u.get("name", ""), "issi": issi, "gssi": ev.get("gssi", ""),
              "ts": ev.get("ts", ""), "dur": ev.get("dur", ""), "source": src, "text": txt[:160],
-             "dst": ev.get("dst", ""), "pais": pais_de(cs), "region": u.get("region") or zona_de(cs),
+             "dst": ev.get("dst", ""), "pais": u.get("country") or pais_de(cs),
+             "region": u.get("region") or u.get("city") or zona_de(cs), "city": u.get("city", ""),
              "tipo": f"Grupo · {src}"}
         for i in range(1, 6): d[f"sds{i}"] = lines[i - 1] if len(lines) >= i else ""
         return d
@@ -918,6 +1114,7 @@ class Handler(BaseHTTPRequestHandler):
             snap["system"] = sysinfo(); snap["config"] = self.cfg.public(); snap["demo"] = self.demo
             snap["nextion"] = NX.status if NX else "apagada"
             snap["link"] = S.link; snap["brew"] = S.brew
+            snap["radioid"] = RID.info() if RID else None
             snap["rf"] = {k: v for k, v in S.rf.items() if k != "tx_visual"}
             return self._send(200, snap)
         if p == "/api/log":
@@ -1026,6 +1223,23 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"ok": True, "sent": sent})
             except Exception as e:
                 NX.close(); return self._send(500, {"ok": False, "error": str(e)})
+        if p == "/api/radioid":
+            r = dict(self.cfg.data["radioid"])
+            if "enabled" in body: r["enabled"] = bool(body["enabled"])
+            if body.get("url"):
+                u = str(body["url"]).strip()
+                if not re.match(r"^https?://", u): return self._send(400, {"ok": False, "error": "URL no válida"})
+                r["url"] = u
+            if "refresh_hours" in body:
+                try: r["refresh_hours"] = max(1, min(720, int(body["refresh_hours"])))
+                except Exception: return self._send(400, {"ok": False, "error": "horas no válidas"})
+            self.cfg.data["radioid"] = r
+            if not self.demo: self.cfg.save()
+            with RID.lock: RID.cache = {}
+            if body.get("update"):
+                if self.demo: return self._send(200, {"ok": True, "msg": "demo: no se descarga"})
+                RID.kick.set(); return self._send(200, {"ok": True, "msg": "Actualizando en segundo plano"})
+            return self._send(200, {"ok": True})
         if p == "/api/password":
             np = body.get("new", "")
             if len(np) < 6: return self._send(400, {"error": "mínimo 6 caracteres"})
@@ -1058,11 +1272,14 @@ def main():
     ap.add_argument("--web", default="/opt/eastation/web")
     ap.add_argument("--port", type=int, default=80)
     ap.add_argument("--demo", action="store_true")
+    ap.add_argument("--data", default="/var/lib/eastation", help="datos (base de datos DMR ID)")
     a = ap.parse_args()
     cfg = Config(a.etc)
     Handler.cfg, Handler.web, Handler.demo = cfg, a.web, a.demo
     load_users(os.path.join(a.etc, "users.csv"))
-    global NX
+    global NX, RID
+    RID = RadioID(cfg, os.path.join(a.data, "radioid.sqlite"))
+    if not a.demo: threading.Thread(target=RID.loop, daemon=True).start()
     NX = Nextion(cfg)
     threading.Thread(target=activity_ticker, daemon=True).start()
     if a.demo:

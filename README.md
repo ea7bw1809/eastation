@@ -32,7 +32,15 @@ Menú lateral en tres bloques: **Supervisión** (Inicio, Terminales, Actividad, 
   - Botón para ver el config generado.
 - **Red**: perfiles de conexión a varios servidores Brew (servidor, puerto, TLS, MCC/MNC, ISSI y clave, TGs). Se cambia de servidor con un botón. Cada perfil puede sobrescribir los temporizadores que quieras; los que deja vacíos usan los comunes.
 - **Pantalla**: pantalla Nextion por puerto serie (GPIO `/dev/serial0` o USB). Trae la plantilla para el diseño de EA8DLF (reposo, voz con historial y pantalla tras el PTT, SDS en varias líneas, emergencia). Los comandos de cada momento son editables con variables (`{callsign}`, `{gssi}`, `{pais}`, `{log1}`…), así sirve para cualquier `.tft`.
-- **Sistema**: recursos de la Pi, arrancar/parar/reiniciar la BTS, reiniciar la Pi y cambiar la clave del panel.
+- **Sistema**: recursos de la Pi, arrancar/parar/reiniciar la BTS, reiniciar la Pi, cambiar la clave del panel y la base de datos DMR ID.
+
+### Bandera, nombre y ciudad de quien habla
+Cuando alguien habla, se registra o manda un SDS, EA Station busca su ISSI (DMR ID) y muestra **bandera, indicativo, nombre, ciudad y país** en el panel (en el aire, timeslots, eventos y terminales) y en la Nextion (`{pais}`, `{region}`, `{city}`).
+- La lista se descarga una vez al día (por defecto de RadioID) y se guarda en `/var/lib/eastation/radioid.sqlite`. Las búsquedas son locales: no se consulta internet en cada llamada.
+- Prioridad: `/etc/eastation/users.csv` > base de datos DMR ID > prefijo del indicativo > prefijo del ID (214 = España…).
+- Los ISSI de 9 dígitos (DMR ID + nº de equipo) se buscan también por sus 7 primeros dígitos.
+- En **Sistema** se cambia la URL (cualquier CSV con columnas de ID e indicativo), cada cuántas horas se actualiza, o se fuerza la descarga.
+- Banderas: [flag-icons](https://github.com/lipis/flag-icons) (MIT), incluidas en `web/flags/`; no dependen de los emojis del sistema (Windows no pinta banderas emoji).
 
 Al guardar, EA Station valida los valores, genera el `config.toml` completo, comprueba que es TOML válido, guarda un `.bak` del anterior y reinicia el motor.
 
@@ -70,10 +78,11 @@ python3 daemon/eastation.py --demo --port 8080 --web web --etc /tmp/ea
 | `/etc/eastation/eastation.json` | todo lo que guarda el panel |
 | `/etc/eastation/bluestation.toml` (+ `.bak`) | config generada del motor (no editar a mano) |
 | `/etc/eastation/patterns.json` | regex para convertir el log en eventos |
-| `/etc/eastation/users.csv` | ISSI → indicativo, nombre |
+| `/etc/eastation/users.csv` | ISSI → indicativo, nombre, provincia (manda sobre la base de datos DMR ID) |
+| `/var/lib/eastation/radioid.sqlite` | base de datos DMR ID descargada |
 
 ## API
-`GET /api/state`, `/api/events` (SSE), `/api/log`, `/api/engine-config` (con autenticación). Con autenticación Basic: `POST /api/config`, `/api/profiles/{save|activate|delete}`, `/api/service/{start|stop|restart}`, `/api/password`, `/api/reboot`.
+`GET /api/state`, `/api/events` (SSE), `/api/log`, `/api/engine-config` (con autenticación). Con autenticación Basic: `POST /api/config`, `/api/profiles/{save|activate|delete}`, `/api/service/{start|stop|restart}`, `/api/password`, `/api/reboot`, `/api/radioid` (`{enabled, url, refresh_hours, update}`).
 
 ## Licencias
-EA Station. Bost FlowStation / FlowStation / tetra-bluestation: Apache 2.0; respeta sus avisos de licencia si distribuyes la imagen. Los nombres de las claves de configuración siguen el `example_config/config.toml` de Bost FlowStation.
+EA Station. Bost FlowStation / FlowStation / tetra-bluestation: Apache 2.0; respeta sus avisos de licencia si distribuyes la imagen. Banderas de flag-icons (MIT, `web/flags/LICENSE-flag-icons.txt`). Los nombres de las claves de configuración siguen el `example_config/config.toml` de Bost FlowStation.
