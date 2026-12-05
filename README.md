@@ -7,7 +7,10 @@ Distribución propia para Raspberry Pi (3B+/4/5) con un HAT SDR (SXceiver/SX1255
                                          └── genera /etc/eastation/bluestation.toml ─┘
 ```
 
-## Pestañas del panel
+## Panel
+Menú lateral en tres bloques: **Supervisión** (Inicio, Terminales, Actividad, RF en directo), **Configuración** (Red y perfiles, Radio, Celda, Temporizadores, Pantalla Nextion) y **Sistema**. En el móvil, el menú se abre con el botón ☰. Cada sección tiene su enlace propio (`#rf`, `#red`…).
+
+## Secciones
 - **Panel**: indicativo en el aire, 4 timeslots, KPIs, actividad, eventos y terminales.
 - **Terminales / Actividad**: lista con señal y log filtrable, más el log crudo del motor.
 - **Radio**:
