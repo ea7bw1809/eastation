@@ -12,7 +12,9 @@ Menú lateral en tres bloques: **Supervisión** (Inicio, Terminales, Actividad, 
 
 ## Secciones
 - **Panel**: indicativo en el aire, 4 timeslots, KPIs, actividad, eventos y terminales.
-- **Terminales / Actividad**: lista con señal y log filtrable, más el log crudo del motor.
+- **Terminales**: lista con señal, bandera, nombre y ubicación.
+- **Registro**: altas y bajas, SDS, avisos, emergencias y sistema (la voz está en Last Heard), más el log crudo del motor.
+- **Inicio**: en el aire, timeslots, actividad, últimos escuchados (del Last Heard) y terminales activos.
 - **Radio**:
   - Señal TX en directo: espectro, cascada, constelación, EVM, PAPR, fuga de portadora, BW ocupada, offset DC, desequilibrio IQ, temperatura y ganancias reales del SDR.
   - Frecuencia DL y dúplex: calcula la UL, el main carrier y si el dúplex es estándar o personalizado.

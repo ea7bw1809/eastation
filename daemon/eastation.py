@@ -17,7 +17,7 @@ import threading, time, collections
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
 
-VERSION = "0.16.0"
+VERSION = "0.17.0"
 ETC = "/etc/eastation"
 MASK = "••••"
 PROFILE_NET_KEYS = ("mcc", "mnc", "core_host", "core_port", "core_tls", "core_user", "core_pass")
@@ -914,7 +914,9 @@ class State:
                 if t.get("online") and now - t.get("last", 0) > 1800:
                     t["online"] = False
             return {"terminals": sorted(self.terminals.values(), key=lambda x: -x.get("last", 0)),
-                    "timeslots": self.timeslots, "events": list(self.events)[:80],
+                    "timeslots": self.timeslots,
+                    # la voz va al Last Heard; aquí el registro de la estación (altas, SDS, avisos, sistema)
+                    "events": [e for e in self.events if e["kind"] not in ("call_start", "call_end", "speaker")][:120],
                     "activity": list(self.activity), "uptime": now - self.started,
                     "calls_today": self.calls_today, "sds_today": self.sds_today}
 
