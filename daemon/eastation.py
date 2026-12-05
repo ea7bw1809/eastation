@@ -17,7 +17,7 @@ import threading, time, collections
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
 
-VERSION = "0.20.0"
+VERSION = "0.21.0"
 ETC = "/etc/eastation"
 MASK = "••••"
 PROFILE_NET_KEYS = ("mcc", "mnc", "core_host", "core_port", "core_tls", "core_user", "core_pass")
@@ -820,6 +820,26 @@ DEFAULT_CFG = {
     "radioid": {"enabled": True, "url": "https://radioid.net/static/user.csv", "refresh_hours": 24},
     # Avisos de temperatura (°C); la tensión baja la marca el firmware de la Pi
     "health": {"temp_warn": 70, "temp_crit": 80},
+    # Servicios del motor (todos apagados de inicio)
+    "services": {
+        "ustatus": {"enabled": False, "authorized_issis": [],
+                    "commands": [{"status_code": 32010, "action": "ip"}, {"status_code": 32011, "action": "temp"},
+                                 {"status_code": 32012, "action": "info"}, {"status_code": 32003, "action": "kick_all"},
+                                 {"status_code": 32001, "action": "restart"}]},
+        "wx": {"enabled": False, "service_issi": 9998, "periodic_enabled": False, "periodic_issi": 0,
+               "periodic_is_group": True, "periodic_icao": "", "periodic_interval_secs": 1800},
+        "aprs_wx": {"enabled": False, "apikey": "", "default_call": "", "max_age_secs": 3600, "periodic_enabled": False,
+                    "periodic_call": "", "periodic_dest": 0, "periodic_is_group": True, "periodic_interval_secs": 1800},
+        "dapnet": {"enabled": False, "api_url": "https://hampager.de/api/calls", "username": "", "password": "",
+                   "poll_interval_secs": 30, "forward_sds": True, "sds_dest_issi": 0, "sds_dest_is_group": True,
+                   "rwth_core_enabled": False, "rwth_core_callsign": "", "rwth_core_authkey": ""},
+        "geoalarm": {"enabled": False, "lat": 0.0, "lon": 0.0, "radius_m": 500.0, "cooldown_secs": 300,
+                     "sds_dest_issi": 0, "sds_dest_is_group": True, "tetra_issi_whitelist": [], "tetra_issi_blacklist": []},
+        "sip": {"enabled": False, "outbound_prefix": "91", "strip_outbound_prefix": True, "inbound_prefix": "T",
+                "register": True, "codec": "PCMU", "service_numbers": [], "remote_host": "", "remote_port": 5060,
+                "bind_port": 5062, "contact_host": "", "from_domain": "", "local_user": "flowstation",
+                "auth_user": "flowstation", "password": "", "realm": "asterisk"},
+    },
     # Historial de quién ha hablado (Last Heard)
     "lastheard": {"keep_days": 90},
     # Actualizaciones del panel desde GitHub
@@ -1086,6 +1106,9 @@ class Config:
         for p in d["profiles"]:
             p["core_pass"] = MASK if p.get("core_pass") else ""
         d["web"] = {"admin_user": d["web"]["admin_user"]}
+        sv = d.get("services", {})
+        for sec, k in SERVICE_SECRETS:
+            if sv.get(sec, {}).get(k): sv[sec][k] = MASK
         d.pop("engine_dash", None)
         return d
 
@@ -1099,6 +1122,7 @@ BACKUP_PARTS = {
     "cell": ("cell", "timers", "advanced"),
     "nextion": ("nextion",),
     "extras": ("radioid", "update", "lastheard", "health"),
+    "services": ("services",),
     "web": ("web",),
     "wifi": (),            # redes Wi-Fi guardadas (NetworkManager), no van en eastation.json
 }
@@ -1216,6 +1240,99 @@ def validate(c):
     if not 400_000_000 <= dl < 500_000_000: errs.append("La frecuencia DL debe estar en la banda de 400 MHz")
     return errs
 
+SERVICE_SECRETS = (("dapnet", "password"), ("dapnet", "rwth_core_authkey"), ("sip", "password"))
+USTATUS_ACTIONS = ("ip", "temp", "info", "restart", "shutdown", "kick_all")
+
+def services_toml(sv):
+    """Secciones de los servicios del motor; solo se escriben las que están activadas."""
+    L = []
+    wx, ap = sv["wx"], sv["aprs_wx"]
+    aprs_on = ap.get("enabled") and str(ap.get("apikey", "")).strip()
+    if wx.get("enabled") or aprs_on:
+        L += ["", "[wx_service]", "enabled = true", f"service_issi = {int(wx['service_issi'])}",
+              f"periodic_enabled = {_tv(bool(wx['periodic_enabled'] and wx['periodic_icao']))}",
+              f"periodic_issi = {int(wx['periodic_issi'])}", f"periodic_is_group = {_tv(bool(wx['periodic_is_group']))}",
+              f"periodic_icao = {_tv(str(wx['periodic_icao']).upper())}", f"periodic_interval_secs = {int(wx['periodic_interval_secs'])}"]
+    if aprs_on:
+        L += ["", "[aprs_wx]", f"apikey = {_tv(ap['apikey'].strip())}", f"default_call = {_tv(ap['default_call'].upper())}",
+              f"max_age_secs = {int(ap['max_age_secs'])}", f"periodic_enabled = {_tv(bool(ap['periodic_enabled']))}",
+              f"periodic_call = {_tv(ap['periodic_call'].upper())}", f"periodic_dest = {int(ap['periodic_dest'])}",
+              f"periodic_is_group = {_tv(bool(ap['periodic_is_group']))}", f"periodic_interval_secs = {int(ap['periodic_interval_secs'])}"]
+    dp = sv["dapnet"]
+    if dp.get("enabled"):
+        L += ["", "[dapnet]", "enabled = true"] + [f"{k} = {_tv(dp[k])}" for k in
+              ("api_url", "username", "password", "poll_interval_secs", "forward_sds", "sds_dest_issi",
+               "sds_dest_is_group", "rwth_core_enabled", "rwth_core_callsign", "rwth_core_authkey")]
+    ga = sv["geoalarm"]
+    if ga.get("enabled"):
+        L += ["", "[geoalarm]", "enabled = true", f"flowstation_lat = {float(ga['lat'])}", f"flowstation_lon = {float(ga['lon'])}",
+              f"radius_m = {float(ga['radius_m'])}", f"cooldown_secs = {int(ga['cooldown_secs'])}",
+              "trigger_tetra = true", "trigger_meshcom = false", f"forward_sds = {_tv(int(ga['sds_dest_issi']) > 0)}",
+              f"sds_dest_issi = {int(ga['sds_dest_issi'])}", f"sds_dest_is_group = {_tv(bool(ga['sds_dest_is_group']))}",
+              f"tetra_issi_whitelist = {_tv([int(x) for x in ga['tetra_issi_whitelist']])}",
+              f"tetra_issi_blacklist = {_tv([int(x) for x in ga['tetra_issi_blacklist']])}"]
+    sp = sv["sip"]
+    if sp.get("enabled"):
+        L += ["", "[asterisk]", "enabled = true"] + [f"{k} = {_tv(sp[k])}" for k in
+              ("outbound_prefix", "strip_outbound_prefix", "inbound_prefix", "register", "codec", "service_numbers",
+               "remote_host", "remote_port", "bind_port", "contact_host", "from_domain", "local_user", "auth_user",
+               "password", "realm")]
+    return L
+
+def clean_service(sec, cur, body):
+    """Valida y normaliza lo que llega del panel para un servicio. Lanza ValueError."""
+    d = dict(cur)
+    def num(k, lo, hi, flt=False):
+        try: v = float(body[k]) if flt else int(float(body[k]))
+        except Exception: raise ValueError(f"{k}: no es un número")
+        if not (lo <= v <= hi): raise ValueError(f"{k}: fuera de rango ({lo}–{hi})")
+        d[k] = v
+    def ids(k):
+        v = body[k]
+        if isinstance(v, str): v = [x for x in re.split(r"[\s,;]+", v) if x]
+        try: out = sorted({int(x) for x in v})
+        except Exception: raise ValueError(f"{k}: pon números separados por comas")
+        if any(not (1 <= x <= 16777215) for x in out): raise ValueError(f"{k}: ISSI fuera de rango")
+        d[k] = out
+    for k, v in body.items():
+        if k not in cur: continue
+        if (sec, k) in SERVICE_SECRETS and v == MASK: continue
+        if isinstance(cur[k], bool): d[k] = bool(v)
+        elif k in ("authorized_issis", "tetra_issi_whitelist", "tetra_issi_blacklist"): ids(k)
+        elif k == "service_numbers":
+            v = [x for x in re.split(r"[\s,;]+", v) if x] if isinstance(v, str) else list(v)
+            if any(not re.fullmatch(r"[0-9A-Za-z*#+]{1,20}", str(x)) for x in v): raise ValueError("números SIP no válidos")
+            d[k] = [str(x) for x in v]
+        elif k == "commands":
+            out, seen = [], set()
+            for cm in v or []:
+                try: code = int(cm["status_code"])
+                except Exception: raise ValueError("código de estado no válido")
+                act = str(cm.get("action", ""))
+                if not (0 <= code <= 65535) or act not in USTATUS_ACTIONS: raise ValueError(f"orden no válida: {code} {act}")
+                if code in seen: raise ValueError(f"código {code} repetido")
+                seen.add(code); out.append({"status_code": code, "action": act})
+            d[k] = out
+        elif k in ("lat",): num(k, -90, 90, True)
+        elif k in ("lon",): num(k, -180, 180, True)
+        elif k == "radius_m": num(k, 10, 100000, True)
+        elif k in ("periodic_interval_secs",): num(k, 300, 86400)
+        elif k in ("cooldown_secs", "max_age_secs"): num(k, 0, 86400)
+        elif k == "poll_interval_secs": num(k, 10, 3600)
+        elif k in ("remote_port", "bind_port"): num(k, 1, 65535)
+        elif isinstance(cur[k], (int, float)): num(k, 0, 16777215)
+        else: d[k] = str(v).strip()[:200]
+    if sec == "wx" and d["periodic_icao"] and not re.fullmatch(r"[A-Za-z]{4}", d["periodic_icao"]):
+        raise ValueError("el código ICAO son 4 letras (p. ej. LEBA)")
+    if sec == "ustatus" and d["enabled"] and not d["authorized_issis"]:
+        raise ValueError("pon al menos un ISSI autorizado")
+    if sec == "aprs_wx" and d["enabled"] and not d["apikey"]: raise ValueError("falta la clave API de aprs.fi")
+    if sec == "dapnet" and d["enabled"] and not (d["username"] or d["rwth_core_enabled"]):
+        raise ValueError("pon el usuario de hampager.de o activa el núcleo RWTH")
+    if sec == "sip" and d["enabled"] and not (d["remote_host"] and d["service_numbers"]):
+        raise ValueError("pon el servidor Asterisk y al menos un número")
+    return d
+
 def build_engine_toml(cfg):
     """Genera el config.toml completo del motor (formato FlowStation/BlueStation 0.6)."""
     c = cfg.data; rf, cell, net = c["rf"], c["cell"], c["network"]
@@ -1259,6 +1376,12 @@ def build_engine_toml(cfg):
         L += ["", "[cell_info.home_mode_display]", "source_issi = 16777215",
               f"interval_multiframes = {int(cell['home_interval'])}", "protocol_id = 220",
               'text_coding_scheme = "LATIN"', f"text = {_tv(cell['home_text'].strip())}"]
+    us = c["services"]["ustatus"]
+    if us.get("enabled") and us.get("commands"):
+        L += ["", "[cell_info.sds_command_control]", f"authorized_issis = {_tv([int(x) for x in us['authorized_issis']])}"]
+        for cm in us["commands"]:
+            L += ["", "[[cell_info.sds_command_control.commands]]", f"status_code = {int(cm['status_code'])}",
+                  f"action = {_tv(cm['action'])}"]
     # El motor de Bost FlowStation trae su propio panel: lo dejamos solo en local y en otro
     # puerto para que no choque con el de EA Station (puerto 80).
     ed = c["engine_dash"]
@@ -1273,6 +1396,7 @@ def build_engine_toml(cfg):
               f"reconnect_delay_secs = {int(tm['reconnect_delay_secs'])}",
               f"backhaul_hysteresis_secs = {int(tm['backhaul_hysteresis_secs'])}"]
         for k, v in c["brew_features"].items(): L.append(f"{k} = {_tv(bool(v))}")
+    L += services_toml(c["services"])
     extra = (c["advanced"].get("extra_toml") or "").strip()
     if extra: L += ["", "# ---- TOML extra (Ajustes > Avanzado)", extra]
     return "\n".join(L) + "\n"
@@ -2113,6 +2237,16 @@ class Handler(BaseHTTPRequestHandler):
                 with S.lock: S.sds_today += 1
                 S.emit("sds", issi="", callsign="Panel", dst=("TG " if group else "") + dest, text=text, source="panel")
             return self._send(200 if ok else 503, {"ok": ok, "msg": "SDS enviado" if ok else msg, "error": None if ok else msg})
+        if p == "/api/services":
+            sec = body.get("section"); sv = self.cfg.data["services"]
+            if sec not in sv: return self._send(400, {"ok": False, "error": "servicio"})
+            try: sv[sec] = clean_service(sec, sv[sec], body.get("data") or {})
+            except ValueError as e: return self._send(400, {"ok": False, "error": str(e)})
+            if self.demo: return self._send(200, {"ok": True, "msg": "demo: no se aplica"})
+            self.cfg.save(); ok, msg = render_engine_config(self.cfg)
+            if ok: ok, msg = apply_engine(self.cfg)
+            S.emit("config", text=f"Servicio {sec}: {msg}")
+            return self._send(200 if ok else 500, {"ok": ok, "msg": msg})
         if p == "/api/dgna":
             issi, gssi = str(body.get("issi", "")), str(body.get("gssi", "")).strip()
             if not issi.isdigit() or not gssi.isdigit() or not (1 <= int(gssi) <= 16777215):
