@@ -17,7 +17,7 @@ import threading, time, collections
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
 
-VERSION = "0.12.0"
+VERSION = "0.13.0"
 ETC = "/etc/eastation"
 MASK = "••••"
 PROFILE_NET_KEYS = ("mcc", "mnc", "core_host", "core_port", "core_tls", "core_user", "core_pass")
@@ -444,6 +444,43 @@ class LastHeard:
 
     def clear(self):
         with self.lock: self.db.execute("DELETE FROM calls"); self.db.commit()
+
+    def stats(self, period="7d"):
+        """Resumen del historial: totales, quién habla más, TG, países, horas y días."""
+        now = time.time(); lt = time.localtime(now)
+        midnight = time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, 0, 0, 0, 0, 0, -1))
+        since = {"hoy": midnight, "7d": midnight - 6 * 86400, "30d": midnight - 29 * 86400}.get(period, 0)
+        W = " WHERE start >= ?"; A = (since,)
+        q = lambda sql, a=A: self.db.execute(sql, a).fetchall()
+        with self.lock:
+            n, secs, users, ccs = q(f"SELECT COUNT(*), COALESCE(SUM(dur),0), COUNT(DISTINCT issi),"
+                                   f" COUNT(DISTINCT NULLIF(cc,'')) FROM calls{W}")[0]
+            rf = q(f"SELECT COUNT(*) FROM calls{W} AND source='rf'")[0][0]
+            longest = q(f"SELECT callsign, cc, country, dur, gssi, start FROM calls{W} ORDER BY dur DESC LIMIT 1")
+            top = q(f"SELECT c.issi, COUNT(*) n, SUM(c.dur) t, l.callsign, l.name, l.city, l.country, l.cc"
+                    f" FROM calls c JOIN calls l ON l.id = (SELECT MAX(id) FROM calls WHERE issi = c.issi)"
+                    f" WHERE c.start >= ? GROUP BY c.issi ORDER BY n DESC, t DESC LIMIT 15")
+            tgs = q(f"SELECT gssi, COUNT(*), SUM(dur), COUNT(DISTINCT issi) FROM calls{W} GROUP BY gssi ORDER BY 2 DESC LIMIT 12")
+            countries = q(f"SELECT cc, MAX(country), COUNT(*), COUNT(DISTINCT issi) FROM calls{W}"
+                          f" GROUP BY cc ORDER BY 3 DESC LIMIT 20")
+            hours = dict(q(f"SELECT CAST(strftime('%H', start, 'unixepoch', 'localtime') AS INTEGER), COUNT(*)"
+                           f" FROM calls{W} GROUP BY 1"))
+            days = dict(q(f"SELECT strftime('%Y-%m-%d', start, 'unixepoch', 'localtime'), COUNT(*)"
+                          f" FROM calls{W} GROUP BY 1"))
+        ndays = {"hoy": 1, "7d": 7, "30d": 30}.get(period)
+        if ndays is None:                                   # todo: desde el primer día con datos
+            first = min(days) if days else time.strftime("%Y-%m-%d", lt)
+            ndays = max(1, min(366, int((midnight - time.mktime(time.strptime(first, "%Y-%m-%d"))) // 86400) + 1))
+        day_list = [time.strftime("%Y-%m-%d", time.localtime(midnight - i * 86400 + 43200)) for i in range(ndays - 1, -1, -1)]
+        return {"period": period, "passes": n, "seconds": round(secs), "users": users, "countries_n": ccs,
+                "rf": rf, "red": n - rf, "avg": round(secs / n, 1) if n else 0,
+                "longest": dict(zip(("callsign", "cc", "country", "dur", "gssi", "start"), longest[0])) if longest else None,
+                "top": [dict(zip(("issi", "count", "seconds", "callsign", "name", "city", "country", "cc"), r)) for r in top],
+                "tgs": [dict(zip(("gssi", "count", "seconds", "users"), r)) for r in tgs],
+                "countries": [dict(zip(("cc", "country", "count", "users"), r)) for r in countries],
+                "hours": [hours.get(h, 0) for h in range(24)],
+                "days": [{"day": d, "count": days.get(d, 0)} for d in day_list]}
+
 
 LH = None
 
@@ -1338,6 +1375,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {"lines": list(S.rawlog)[-n:]})
         if p == "/api/events": return self._sse()
         if p == "/api/update": return self._send(200, UPD.info())
+        if p == "/api/stats":
+            per = parse_qs(u.query).get("period", ["7d"])[0]
+            return self._send(200, LH.stats(per if per in ("hoy", "7d", "30d", "todo") else "7d"))
         if p == "/api/lastheard":
             qs = parse_qs(u.query); g = lambda k, d="": qs.get(k, [d])[0]
             try: lim = max(1, min(500, int(g("limit", "100"))))

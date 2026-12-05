@@ -251,6 +251,17 @@ header.top{border-bottom-color:var(--edge)}
 #lhTable tr.live td{background:rgba(255,92,122,.08)}
 .tagx{font-size:10.5px;font-weight:700;letter-spacing:.8px;padding:2px 7px;border-radius:5px;background:rgba(59,139,255,.18);color:var(--acc2)}
 .tagx.rf{background:rgba(54,224,124,.16);color:var(--ok)}.tagx.air{background:var(--bad);color:#fff;animation:pulse 1.2s infinite}
+.stbars{width:100%;height:170px;display:block}
+.stbars .b{fill:var(--acc);opacity:.85}.stbars .b:hover{opacity:1}
+.stbars text{fill:var(--dim);font-size:10px;font-family:var(--mono)}
+.stbars .g{stroke:var(--line)}
+.hb{display:grid;grid-template-columns:minmax(120px,1.2fr) 2fr auto;gap:10px;align-items:center;padding:7px 2px;border-bottom:1px solid var(--line)}
+.hb:last-child{border:0}.hb .who{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hb .tr{height:10px;border-radius:5px;background:rgba(255,255,255,.05);overflow:hidden}
+.hb .tr i{display:block;height:100%;background:var(--acc);border-radius:0 4px 4px 0}
+.hb .n{font-family:var(--mono);font-size:12px;color:var(--mut);text-align:right;white-space:nowrap}
+.split{display:flex;height:12px;border-radius:6px;overflow:hidden;gap:2px;margin:10px 0 6px}
+.split i{display:block;height:100%}
 .upv{display:flex;gap:28px;flex-wrap:wrap;align-items:flex-end}
 .upv .v{font-size:26px;font-weight:700;font-family:var(--mono)}
 .upv .new{color:var(--ok)}
@@ -287,6 +298,7 @@ header.top{border-bottom-color:var(--edge)}
     <button data-v="terms"><i>☰</i>Terminales</button>
     <button data-v="act"><i>≡</i>Actividad</button>
     <button data-v="lh"><i>☏</i>Last Heard</button>
+    <button data-v="st"><i>▥</i>Estadísticas</button>
     <button data-v="rf"><i>∿</i>RF en directo</button>
     <div class="grp">Configuración</div>
     <button data-v="red"><i>⇄</i>Red y perfiles</button>
@@ -512,6 +524,26 @@ header.top{border-bottom-color:var(--edge)}
   <div class="card" style="margin-top:14px"><h3>Historial</h3>
     <div class="form"><label>Guardar los últimos (días)<input id="lhDays" type="number" min="1" max="3650"></label></div>
     <div class="btns"><button class="btn p" id="lhSave">Guardar</button><button class="btn d" id="lhClear">Borrar historial</button></div>
+  </div>
+</section>
+
+<!-- ESTADÍSTICAS -->
+<section class="view" id="v-st">
+  <div class="lhbar"><span class="seg" id="stPer"><button data-p="hoy">Hoy</button><button data-p="7d" class="on">7 días</button><button data-p="30d">30 días</button><button data-p="todo">Todo</button></span><span class="hint" id="stInfo"></span></div>
+  <div class="grid g4">
+    <div class="card kpi"><div class="l">Pases</div><div class="v" id="stN">0</div><div class="s" id="stAvg">—</div></div>
+    <div class="card kpi"><div class="l">Tiempo hablado</div><div class="v" id="stT">0</div><div class="s" id="stLong">—</div></div>
+    <div class="card kpi"><div class="l">Indicativos</div><div class="v" id="stU">0</div><div class="s" id="stC">—</div></div>
+    <div class="card kpi"><div class="l">RF / red</div><div class="v" id="stRf" style="font-size:22px">—</div><div class="split" id="stSplit"></div><div class="s" id="stRfS"></div></div>
+  </div>
+  <div class="grid g2" style="margin-top:14px">
+    <div class="card"><h3>Pases por hora <span class="r hint">hora local</span></h3><svg class="stbars" id="stHours" preserveAspectRatio="none"></svg></div>
+    <div class="card"><h3>Pases por día</h3><svg class="stbars" id="stDays" preserveAspectRatio="none"></svg></div>
+  </div>
+  <div class="grid g2" style="margin-top:14px">
+    <div class="card"><h3>Quién habla más <span class="r hint">pases · tiempo</span></h3><div id="stTop"></div></div>
+    <div class="card"><h3>Talkgroups</h3><div id="stTg"></div>
+      <h3 style="margin-top:18px">Países</h3><div id="stCountry"></div></div>
   </div>
 </section>
 
@@ -971,6 +1003,51 @@ if(location.hash==='#lh')setTimeout(lhLoad,600);
 setInterval(()=>{if(!lhOn())return;$$('.lhlive').forEach(x=>x.textContent=(Date.now()/1000-x.dataset.s).toFixed(1)+' s')},250);
 $('#lhSave').onclick=async()=>{if(await post('api/lastheard/settings',{keep_days:+$('#lhDays').value||90}))lhLoad()};
 $('#lhClear').onclick=async()=>{if(confirmBox('¿Borrar todo el historial de Last Heard?')&&await post('api/lastheard/clear',{}))lhLoad()};
+
+/* ---------- estadísticas ---------- */
+let STP='7d',STD=null;
+const fmtDur=x=>{x=Math.round(x||0);const h=Math.floor(x/3600),m=Math.floor(x%3600/60),s=x%60;return h?h+' h '+m+' min':m?m+' min '+s+' s':s+' s'};
+function vbars(svg,vals,labels,tips,every){
+  const W=600,H=170,pb=18,pt=18,n=vals.length,mx=Math.max(1,...vals),gap=2,bw=Math.max(1,(W-gap*(n-1))/n);
+  let o=`<line class="g" x1="0" x2="${W}" y1="${H-pb+.5}" y2="${H-pb+.5}"/>`;
+  vals.forEach((v,i)=>{const h=v?Math.max(3,(H-pb-pt)*v/mx):0,x=i*(bw+gap),y=H-pb-h,r=Math.min(4,bw/2,h);
+    o+=`<g><rect x="${x}" y="${pt}" width="${bw}" height="${H-pb-pt}" fill="transparent"><title>${tips[i]}</title></rect>`;
+    if(h)o+=`<path class="b" d="M${x},${H-pb} V${y+r} Q${x},${y} ${x+r},${y} H${x+bw-r} Q${x+bw},${y} ${x+bw},${y+r} V${H-pb} Z" pointer-events="none"/>`;
+    if(i%every===0)o+=`<text x="${x+bw/2}" y="${H-4}" text-anchor="middle">${labels[i]}</text>`;o+='</g>'});
+  const m=`<line class="g" x1="0" x2="${W}" y1="${pt+.5}" y2="${pt+.5}" stroke-dasharray="3 4"/><text x="0" y="11">máx ${mx}</text>`;
+  svg.setAttribute('viewBox',`0 0 ${W} ${H}`);svg.innerHTML=o+m}
+function hbars(el,rows,label,val,txt){const mx=Math.max(1,...rows.map(val));
+  el.innerHTML=rows.map(r=>`<div class="hb" title="${esc(txt(r))}"><div class="who">${label(r)}</div><div class="tr"><i style="width:${(100*val(r)/mx).toFixed(1)}%"></i></div><div class="n">${esc(txt(r))}</div></div>`).join('')||'<div class="hint">Sin datos en este periodo</div>'}
+function stRender(d){STD=d;
+  $('#stN').textContent=d.passes.toLocaleString('es-ES');$('#stAvg').textContent=d.passes?'media '+d.avg+' s por pase':'sin pases';
+  $('#stT').textContent=fmtDur(d.seconds);$('#stT').style.fontSize=d.seconds>=3600?'22px':'';
+  $('#stLong').innerHTML=d.longest?'más largo: '+esc(d.longest.callsign)+' · '+fmtDur(d.longest.dur):'—';
+  $('#stU').textContent=d.users;$('#stC').textContent=d.countries_n+' '+(d.countries_n===1?'país':'países');
+  const pr=d.passes?Math.round(100*d.rf/d.passes):0;$('#stRf').textContent=d.passes?pr+'% / '+(100-pr)+'%':'—';
+  $('#stSplit').innerHTML=d.passes?`<i style="width:${pr}%;background:var(--ok)" title="RF ${d.rf}"></i><i style="flex:1;background:var(--acc2)" title="Red ${d.red}"></i>`:'';
+  $('#stRfS').textContent=d.passes?'RF '+d.rf+' · red '+d.red:'';
+  vbars($('#stHours'),d.hours,d.hours.map((_,h)=>String(h).padStart(2,'0')),d.hours.map((v,h)=>`${String(h).padStart(2,'0')}:00 · ${v} pases`),3);
+  const dl=d.days.map(x=>{const [y,m,dd]=x.day.split('-');return dd+'/'+m});
+  vbars($('#stDays'),d.days.map(x=>x.count),dl,d.days.map((x,i)=>`${dl[i]} · ${x.count} pases`),Math.max(1,Math.ceil(d.days.length/10)));
+  hbars($('#stTop'),d.top,r=>`${flag(r)}<b>${esc(r.callsign)}</b> <span class="hint">${esc(r.name||'')}</span>`,r=>r.count,r=>r.count+' · '+fmtDur(r.seconds));
+  hbars($('#stTg'),d.tgs,r=>`<b class="mono">TG ${esc(r.gssi)}</b> <span class="hint">${r.users} ind.</span>`,r=>r.count,r=>r.count+' · '+fmtDur(r.seconds));
+  hbars($('#stCountry'),d.countries,r=>`${flag(r)}${esc(r.country||'Desconocido')}`,r=>r.count,r=>r.count+' · '+r.users+' ind.');
+  $('#stInfo').textContent=d.passes?'':'Las estadísticas salen del Last Heard: se irán llenando con los próximos pases.'}
+async function stLoad(){
+  if(DEMO){const rows=ST.events.filter(e=>e.kind==='call_end');const by=(k)=>{const m={};rows.forEach(r=>{(m[r[k]]=m[r[k]]||[]).push(r)});return m};
+    const H=Array(24).fill(0);rows.forEach(r=>H[new Date(r.t*1000).getHours()]++);
+    const U=by('issi'),T=by('gssi'),C=by('cc'),sec=rows.reduce((a,r)=>a+(r.dur||0),0),rf=rows.filter(r=>r.source!=='red').length;
+    stRender({passes:rows.length,seconds:sec,users:Object.keys(U).length,countries_n:Object.keys(C).length,rf,red:rows.length-rf,avg:rows.length?+(sec/rows.length).toFixed(1):0,
+      longest:rows.length?rows.reduce((a,b)=>b.dur>a.dur?b:a):null,
+      top:Object.values(U).map(a=>({...a[0],count:a.length,seconds:a.reduce((x,r)=>x+r.dur,0)})).sort((a,b)=>b.count-a.count),
+      tgs:Object.entries(T).map(([g,a])=>({gssi:g,count:a.length,seconds:a.reduce((x,r)=>x+r.dur,0),users:new Set(a.map(r=>r.issi)).size})).sort((a,b)=>b.count-a.count),
+      countries:Object.values(C).map(a=>({cc:a[0].cc,country:a[0].country,count:a.length,users:new Set(a.map(r=>r.issi)).size})).sort((a,b)=>b.count-a.count),
+      hours:H,days:[{day:new Date().toISOString().slice(0,10),count:rows.length}]});return}
+  try{stRender(await(await fetch('api/stats?period='+STP)).json())}catch(e){}}
+$$('#stPer button').forEach(b=>b.onclick=()=>{STP=b.dataset.p;$$('#stPer button').forEach(x=>x.classList.toggle('on',x===b));stLoad()});
+$$('#nav [data-v="st"]').forEach(b=>b.addEventListener('click',stLoad));
+if(location.hash==='#st')setTimeout(stLoad,600);
+setInterval(()=>{if($('#v-st').classList.contains('on'))stLoad()},60000);
 
 /* ---------- actualizar ---------- */
 let UP=null;
