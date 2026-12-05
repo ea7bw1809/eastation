@@ -637,7 +637,7 @@ span.ok,b.ok{color:var(--ok)}span.warn{color:var(--warn)}b.crit,span.crit{color:
   <div class="hint" style="margin-bottom:12px">Funciones extra del motor de radio. Todas vienen apagadas; al guardar se aplican en caliente si el motor puede.</div>
   <div class="grid g2">
     <div class="card"><h3>Control remoto desde el walkie (U-STATUS)</h3>
-      <div class="hint">Un walkie autorizado manda un <b>mensaje de estado</b> al ISSI <b>9999</b> y la BTS hace la acción. Las de IP, temperatura e información responden con un SDS al walkie. Programa en el walkie esos códigos de estado.</div>
+      <div class="hint">Un walkie autorizado manda un <b>mensaje de estado</b> al ISSI <b>9999</b> y la BTS hace la acción. Las de IP, temperatura e información responden con un SDS al walkie. Programa en el walkie esos códigos de estado (CPS → Servicios de datos → Lista de ID de estado), dentro del rango de estados de tu walkie (en Motorola suele ser 32768–61439).</div>
       <div class="fields" id="svUs"></div>
       <table style="margin-top:8px"><thead><tr><th>Código de estado</th><th>Acción</th><th></th></tr></thead><tbody id="svUsCmds"></tbody></table>
       <div class="btns"><button class="btn" id="svUsAdd">Añadir orden</button><button class="btn p" data-svsave="ustatus">Guardar</button></div>
@@ -652,7 +652,7 @@ span.ok,b.ok{color:var(--ok)}span.warn{color:var(--warn)}b.crit,span.crit{color:
       <div class="btns"><button class="btn p" data-svsave="sdscmd">Guardar</button></div>
     </div>
     <div class="card"><h3>Meteo: METAR</h3>
-      <div class="hint">Desde el walkie se manda un SDS con el código ICAO de un aeropuerto (p. ej. <span class="mono">LEBA</span> o <span class="mono">METAR LEBA</span>) al ISSI del servicio y responde con el parte. También puede enviar uno de forma periódica a un TG.</div>
+      <div class="hint">Desde el walkie se manda un SDS al ISSI del servicio: <span class="mono">METAR LEBA</span> (parte de un aeropuerto por su código ICAO) o <span class="mono">WX Palma del Rio</span> (tiempo actual de una localidad). Tiene que empezar por METAR o WX; si no, no contesta. También puede enviar un METAR de forma periódica a un TG.</div>
       <div class="fields" id="svWx"></div>
       <div class="btns"><button class="btn p" data-svsave="wx">Guardar</button></div>
     </div>
@@ -1442,7 +1442,7 @@ function usCmds(){$('#svUsCmds').innerHTML=US_CMDS.map((c,i)=>`<tr><td><input ty
   $$('[data-usc]').forEach(e=>e.oninput=()=>US_CMDS[+e.dataset.usc].status_code=+e.value);
   $$('[data-usa]').forEach(e=>e.onchange=()=>US_CMDS[+e.dataset.usa].action=e.value);
   $$('[data-usd]').forEach(e=>e.onclick=()=>{US_CMDS.splice(+e.dataset.usd,1);usCmds()})}
-$('#svUsAdd').onclick=()=>{const n=Math.max(32000,...US_CMDS.map(c=>c.status_code))+1;US_CMDS.push({status_code:n,action:'info'});usCmds()};
+$('#svUsAdd').onclick=()=>{const n=Math.max(61000,...US_CMDS.map(c=>c.status_code))+1;US_CMDS.push({status_code:n,action:'info'});usCmds()};
 $('#svGeoHere').onclick=()=>{const st=(CFG||{}).station||{};if(!st.lat&&!st.lon){toast('La estación no tiene coordenadas (ponlas en Red y perfiles → Estación)');return}
   $('#x_svgeoalarm_lat').value=st.lat;$('#x_svgeoalarm_lon').value=st.lon};
 $$('[data-svsave]').forEach(b=>b.onclick=async()=>{const k=b.dataset.svsave,data=readFields('sv'+k,SV_DEF[k][1]);if(k==='ustatus')data.commands=US_CMDS;

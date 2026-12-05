@@ -17,7 +17,7 @@ import threading, time, collections
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
 
-VERSION = "0.24.0"
+VERSION = "0.24.1"
 ETC = "/etc/eastation"
 MASK = "••••"
 PROFILE_NET_KEYS = ("mcc", "mnc", "core_host", "core_port", "core_tls", "core_user", "core_pass")
@@ -823,9 +823,9 @@ DEFAULT_CFG = {
     # Servicios del motor (todos apagados de inicio)
     "services": {
         "ustatus": {"enabled": False, "authorized_issis": [],
-                    "commands": [{"status_code": 32010, "action": "ip"}, {"status_code": 32011, "action": "temp"},
-                                 {"status_code": 32012, "action": "info"}, {"status_code": 32003, "action": "kick_all"},
-                                 {"status_code": 32001, "action": "restart"}]},
+                    "commands": [{"status_code": 61001, "action": "ip"}, {"status_code": 61002, "action": "temp"},
+                                 {"status_code": 61003, "action": "info"}, {"status_code": 61004, "action": "kick_all"},
+                                 {"status_code": 61005, "action": "restart"}]},
         "sdscmd": {"enabled": False, "authorized_issis": []},
         "wx": {"enabled": False, "service_issi": 9998, "periodic_enabled": False, "periodic_issi": 0,
                "periodic_is_group": True, "periodic_icao": "", "periodic_interval_secs": 1800},
