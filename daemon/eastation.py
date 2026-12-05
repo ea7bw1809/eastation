@@ -17,7 +17,7 @@ import threading, time, collections
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
 
-VERSION = "0.13.0"
+VERSION = "0.14.0"
 ETC = "/etc/eastation"
 MASK = "••••"
 PROFILE_NET_KEYS = ("mcc", "mnc", "core_host", "core_port", "core_tls", "core_user", "core_pass")
@@ -484,6 +484,88 @@ class LastHeard:
 
 LH = None
 
+# ----------------------------------------------- alimentación y temperatura
+THROTTLE_BITS = {0: "tensión baja", 1: "frecuencia limitada", 2: "CPU frenada", 3: "límite de temperatura"}
+
+def read_throttled():
+    """Valor de get_throttled del firmware de la Pi (None si no es una Raspberry)."""
+    for p in ("/sys/devices/platform/soc/soc:firmware/get_throttled",):
+        try:
+            with open(p) as f: return int(f.read().strip(), 16)
+        except Exception: pass
+    try:
+        o = subprocess.run(["vcgencmd", "get_throttled"], capture_output=True, text=True, timeout=3).stdout
+        return int(o.strip().split("=")[1], 16)
+    except Exception: return None
+
+def read_volt():
+    try:
+        o = subprocess.run(["vcgencmd", "measure_volts", "core"], capture_output=True, text=True, timeout=3).stdout
+        return float(o.strip().split("=")[1].rstrip("V"))
+    except Exception: return None
+
+class Health:
+    """Vigila tensión baja y temperatura cada 5 s y avisa en el panel cuando cambian."""
+    def __init__(self, cfg):
+        self.cfg = cfg; self.st = {"supported": None, "level": "ok", "uv_now": False, "uv_boot": False,
+                                   "thr_now": [], "thr_boot": [], "uv_count": 0, "uv_last": None,
+                                   "temp": None, "temp_max": None, "volt": None, "temp_level": "ok", "raw": None}
+        self.temps = collections.deque(maxlen=120)        # 1 muestra cada 30 s = 1 hora
+        self.last_sample = 0
+
+    @property
+    def c(self): return self.cfg.data["health"]
+
+    def info(self):
+        return dict(self.st, temps=list(self.temps), temp_warn=self.c["temp_warn"], temp_crit=self.c["temp_crit"])
+
+    def tick(self):
+        st = self.st; now = time.time(); c = self.c
+        thr = read_throttled()
+        try:
+            with open("/sys/class/thermal/thermal_zone0/temp") as f: temp = int(f.read()) / 1000
+        except Exception: temp = None
+        st["supported"] = thr is not None; st["raw"] = None if thr is None else hex(thr)
+        if thr is not None:
+            uv = bool(thr & 1)
+            if uv and not st["uv_now"]:
+                st["uv_count"] += 1; st["uv_last"] = now
+                S.emit("alert", level="crit", what="volt",
+                       text="Tensión baja en la Raspberry: revisa la fuente y el cable (sobre todo al emitir)")
+            elif not uv and st["uv_now"]:
+                S.emit("alert", level="ok", what="volt", text="Tensión normal de nuevo")
+            st["uv_now"] = uv; st["uv_boot"] = bool(thr & (1 << 16))
+            st["thr_now"] = [t for b, t in THROTTLE_BITS.items() if thr & (1 << b)]
+            st["thr_boot"] = [t for b, t in THROTTLE_BITS.items() if thr & (1 << (b + 16))]
+        if temp is not None:
+            st["temp"] = round(temp, 1)
+            warn, crit = float(c["temp_warn"]), float(c["temp_crit"])
+            lv = st["temp_level"]
+            if temp >= crit: new = "crit"                              # 3 °C de histéresis al bajar
+            elif temp >= warn: new = "crit" if lv == "crit" and temp >= crit - 3 else "warn"
+            elif lv == "ok" or temp < warn - 3: new = "ok"
+            else: new = "warn"
+            if new != lv:
+                txt = {"crit": f"Temperatura crítica: {temp:.1f} °C (límite {crit:.0f} °C)",
+                       "warn": f"Temperatura alta: {temp:.1f} °C (aviso a {warn:.0f} °C)",
+                       "ok": f"Temperatura normal: {temp:.1f} °C"}[new]
+                S.emit("alert", level=new, what="temp", text=txt)
+            st["temp_level"] = new
+            if now - self.last_sample >= 30:
+                self.temps.append(round(temp, 1)); self.last_sample = now
+                st["volt"] = read_volt()
+            st["temp_max"] = max(self.temps) if self.temps else st["temp"]
+        st["level"] = "crit" if st["uv_now"] or st["temp_level"] == "crit" else \
+                      "warn" if st["temp_level"] == "warn" or st["thr_now"] else "ok"
+
+    def loop(self):
+        while True:
+            try: self.tick()
+            except Exception as e: print("health:", e)
+            time.sleep(5)
+
+HL = None
+
 DEFAULT_CFG = {
     "station": {"name": "EA Station", "callsign": "N0CALL", "location": "",
                 "lat": 0.0, "lon": 0.0},
@@ -521,6 +603,8 @@ DEFAULT_CFG = {
     "talkgroups": [9, 214, 91],
     # Base de datos de DMR ID: indicativo, nombre, ciudad y país de quien habla
     "radioid": {"enabled": True, "url": "https://radioid.net/static/user.csv", "refresh_hours": 24},
+    # Avisos de temperatura (°C); la tensión baja la marca el firmware de la Pi
+    "health": {"temp_warn": 70, "temp_crit": 80},
     # Historial de quién ha hablado (Last Heard)
     "lastheard": {"keep_days": 90},
     # Actualizaciones del panel desde GitHub
@@ -1367,6 +1451,7 @@ class Handler(BaseHTTPRequestHandler):
             snap["nextion"] = NX.status if NX else "apagada"
             snap["link"] = S.link; snap["brew"] = S.brew
             snap["radioid"] = RID.info() if RID else None
+            snap["health"] = HL.info() if HL else None
             snap["update"] = {"available": UPD.info()["available"]} if UPD else None
             snap["rf"] = {k: v for k, v in S.rf.items() if k != "tx_visual"}
             return self._send(200, snap)
@@ -1503,6 +1588,13 @@ class Handler(BaseHTTPRequestHandler):
                 if self.demo: return self._send(200, {"ok": True, "msg": "demo: no se descarga"})
                 RID.kick.set(); return self._send(200, {"ok": True, "msg": "Actualizando en segundo plano"})
             return self._send(200, {"ok": True})
+        if p == "/api/health/settings":
+            try: w, c = float(body.get("temp_warn")), float(body.get("temp_crit"))
+            except Exception: return self._send(400, {"ok": False, "error": "valores no válidos"})
+            if not (40 <= w < c <= 90): return self._send(400, {"ok": False, "error": "aviso < crítico, entre 40 y 90 °C"})
+            self.cfg.data["health"] = {"temp_warn": w, "temp_crit": c}
+            if not self.demo: self.cfg.save()
+            return self._send(200, {"ok": True})
         if p == "/api/lastheard/settings":
             try: d = max(1, min(3650, int(body.get("keep_days", 90))))
             except Exception: return self._send(400, {"ok": False, "error": "días no válidos"})
@@ -1573,10 +1665,11 @@ def main():
     cfg = Config(a.etc)
     Handler.cfg, Handler.web, Handler.demo = cfg, a.web, a.demo
     load_users(os.path.join(a.etc, "users.csv"))
-    global NX, RID, UPD, LH
+    global NX, RID, UPD, LH, HL
     RID = RadioID(cfg, os.path.join(a.data, "radioid.sqlite"))
     if not a.demo: threading.Thread(target=RID.loop, daemon=True).start()
     LH = LastHeard(cfg, os.path.join(a.data, "lastheard.sqlite"))
+    HL = Health(cfg); threading.Thread(target=HL.loop, daemon=True).start()
     UPD = Updater(cfg, os.path.dirname(os.path.dirname(os.path.realpath(__file__))), os.path.realpath(a.web))
     if not a.demo: threading.Thread(target=UPD.loop, daemon=True).start()
     NX = Nextion(cfg)
