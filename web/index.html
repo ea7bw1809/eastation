@@ -96,6 +96,11 @@ main{padding:16px 20px 40px;max-width:1400px;margin:0 auto}
 .row .main b{font-weight:600}
 .row .sub{color:var(--mut);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .row .time{color:var(--dim);font-size:11px;font-family:var(--mono)}
+.flag{display:inline-block;width:20px;height:15px;border-radius:3px;object-fit:cover;vertical-align:-2px;margin-right:7px;box-shadow:0 0 0 1px rgba(255,255,255,.14);background:rgba(255,255,255,.06)}
+.flag.nf{background:repeating-linear-gradient(45deg,rgba(255,255,255,.06) 0 3px,transparent 3px 6px)}
+.onair .flag{width:46px;height:34px;border-radius:5px;vertical-align:-3px;margin-right:12px}
+.onair .who{color:var(--mut);margin-top:6px;font-size:15px}
+.slot .flag{width:16px;height:12px;margin-right:5px}
 table{width:100%;border-collapse:collapse}
 th{text-align:left;font-size:11px;color:var(--dim);text-transform:uppercase;letter-spacing:1px;font-weight:600;padding:8px 6px;border-bottom:1px solid var(--line)}
 td{padding:10px 6px;border-bottom:1px solid var(--line)}
@@ -314,7 +319,7 @@ header.top{border-bottom-color:var(--edge)}
 <!-- TERMINALES -->
 <section class="view" id="v-terms">
   <div class="card"><h3>Terminales <span class="r hint" id="termCount"></span></h3>
-    <div style="overflow-x:auto"><table><thead><tr><th>Estado</th><th>Indicativo</th><th>ISSI</th><th>Nombre</th><th>Señal</th><th>Última actividad</th></tr></thead><tbody id="termTable"></tbody></table></div></div>
+    <div style="overflow-x:auto"><table><thead><tr><th>Estado</th><th>Indicativo</th><th>ISSI</th><th>Nombre</th><th>Ubicación</th><th>Señal</th><th>Última actividad</th></tr></thead><tbody id="termTable"></tbody></table></div></div>
 </section>
 
 <!-- ACTIVIDAD -->
@@ -498,6 +503,15 @@ header.top{border-bottom-color:var(--edge)}
       <div class="btns"><button class="btn" id="setPass">Cambiar</button></div>
     </div>
   </div>
+  <div class="card" style="margin-top:14px"><h3>Base de datos DMR ID <span class="r hint" id="ridSt"></span></h3>
+    <div class="hint" style="margin-bottom:10px">Pone bandera, nombre y ciudad a quien habla, buscando su ISSI (DMR ID) en una lista descargada. Los datos de <span class="mono">/etc/eastation/users.csv</span> tienen prioridad.</div>
+    <div class="form">
+      <label>URL del CSV<input id="ridUrl" spellcheck="false"></label>
+      <label>Actualizar cada (horas)<input id="ridH" type="number" min="1" max="720"></label>
+    </div>
+    <label style="flex-direction:row;align-items:center;gap:8px;margin-top:10px"><input type="checkbox" id="ridEn">Activada</label>
+    <div class="btns"><button class="btn p" id="ridSave">Guardar</button><button class="btn" id="ridUpd">Actualizar ahora</button></div>
+  </div>
 </section>
 </main>
 </div>
@@ -580,7 +594,8 @@ function render(){
   if(live){const s=live[1];oa.classList.add('live');
     oa.innerHTML=`<span class="tag ${s.source==='red'?'red':''}">${s.source==='red'?'RED':'EN EL AIRE'}</span>
     <div class="hint">TS${live[0]} · ${s.source==='red'?'llamada entrante de red':'transmisión local RF'}</div>
-    <div class="cs">${esc(s.callsign)}</div>
+    <div class="cs">${s.issi?flag(s):''}${esc(s.callsign)}</div>
+    ${whoTxt(s)?`<div class="who">${esc(whoTxt(s))}</div>`:''}
     <div class="meta"><span>TG <b>${esc(s.gssi)}</b></span><span>ISSI <b>${esc(s.issi||'—')}</b></span><span>Duración <b id="dur">0.0 s</b></span></div>
     <div class="wave">${'<i></i>'.repeat(40)}</div>`;
     oa.querySelectorAll('.wave i').forEach((i,k)=>i.style.animationDelay=(-Math.random()).toFixed(2)+'s');
@@ -589,28 +604,33 @@ function render(){
   // timeslots
   $('#ts').innerHTML=[1,2,3,4].map(n=>{const s=ST.timeslots[n];
     if(s&&s.use==='MCCH')return `<div class="slot mcch"><div class="n">TS${n}</div><div class="u">Control</div><div class="x">MCCH</div></div>`;
-    if(s)return `<div class="slot busy"><div class="n">TS${n} · ${s.source==='red'?'RED':'RF'}</div><div class="u">${esc(s.callsign)}</div><div class="x">TG ${esc(s.gssi)}</div></div>`;
+    if(s)return `<div class="slot busy"><div class="n">TS${n} · ${s.source==='red'?'RED':'RF'}</div><div class="u">${s.issi?flag(s):''}${esc(s.callsign)}</div><div class="x">TG ${esc(s.gssi)}</div></div>`;
     return `<div class="slot"><div class="n">TS${n}</div><div class="u" style="color:var(--dim)">Libre</div><div class="x">—</div></div>`}).join('');
   // eventos
   $('#evShort').innerHTML=ST.events.slice(0,12).map(evRow).join('')||'<div class="hint">Sin eventos</div>';
   renderEvFull();
   // terminales
-  $('#termShort').innerHTML=online.slice(0,10).map(t=>`<div class="row"><div class="ico reg">●</div><div class="main"><b>${esc(t.callsign)}</b><div class="sub">${esc(t.name||'')} · ISSI ${esc(t.issi)}</div></div>${bars(t.rssi)}<div class="time">${ago(t.last)}</div></div>`).join('')||'<div class="hint">Ningún terminal registrado</div>';
+  $('#termShort').innerHTML=online.slice(0,10).map(t=>`<div class="row"><div class="ico reg">●</div><div class="main">${flag(t)}<b>${esc(t.callsign)}</b><div class="sub">${sub2(t,'ISSI '+esc(t.issi))}</div></div>${bars(t.rssi)}<div class="time">${ago(t.last)}</div></div>`).join('')||'<div class="hint">Ningún terminal registrado</div>';
   $('#termCount').textContent=online.length+' online / '+ST.terminals.length;
-  $('#termTable').innerHTML=ST.terminals.map(t=>`<tr><td><span class="dot ${t.online?'ok':''}" style="display:inline-block"></span></td><td><b>${esc(t.callsign)}</b></td><td class="mono">${esc(t.issi)}</td><td>${esc(t.name||'')}</td><td>${bars(t.rssi)} <span class="hint mono">${t.rssi_dbfs!=null?t.rssi_dbfs+' dBFS':t.rssi!=null?t.rssi+' dBm':''}</span></td><td class="hint">${ago(t.last)}</td></tr>`).join('');
+  $('#termTable').innerHTML=ST.terminals.map(t=>`<tr><td><span class="dot ${t.online?'ok':''}" style="display:inline-block"></span></td><td>${flag(t)}<b>${esc(t.callsign)}</b></td><td class="mono">${esc(t.issi)}</td><td>${esc(t.name||'')}</td><td class="hint">${esc([t.city,t.region,t.country].filter(Boolean).join(', '))}</td><td>${bars(t.rssi)} <span class="hint mono">${t.rssi_dbfs!=null?t.rssi_dbfs+' dBFS':t.rssi!=null?t.rssi+' dBm':''}</span></td><td class="hint">${ago(t.last)}</td></tr>`).join('');
   spark();sys();
 }
 function bars(r){if(r==null)return '<span class="bars"></span>';const n=r>-65?4:r>-80?3:r>-95?2:1;
   return '<span class="bars">'+[4,7,10,14].map((h,i)=>`<i style="height:${h}px" class="${i<n?'on':''}"></i>`).join('')+'</span>'}
+function flag(o){if(!o||!o.cc)return '<span class="flag nf"></span>';
+  return `<img class="flag" src="flags/${esc(o.cc)}.svg" alt="" title="${esc(o.country||'')}" onerror="this.outerHTML='<span class=\\'flag nf\\'></span>'">`}
+function whoTxt(o){if(!o)return '';const loc=[o.city,o.region].filter(Boolean).join(', ');
+  return [o.name,loc,o.country].filter(Boolean).join(' · ')}
+function sub2(e,rest){const w=whoTxt(e);return w&&rest?esc(w)+' · '+rest:w?esc(w):rest}
 function evRow(e){
-  const m={call_start:['call','▶',`<b>${esc(e.callsign)}</b> → TG ${esc(e.gssi)}`,e.source==='red'?'Llamada de red · TS'+e.ts:'Transmisión RF · TS'+e.ts],
-    call_end:['call','■',`<b>${esc(e.callsign)}</b> fin TG ${esc(e.gssi)}`,(e.dur??'')+' s'],
-    register:['reg','+',`<b>${esc(e.callsign)}</b> registrado`,'ISSI '+esc(e.issi)],
-    deregister:['unreg','−',`<b>${esc(e.callsign)}</b> baja`,'ISSI '+esc(e.issi)],
-    emergency:['unreg','🆘',`<b>${esc(e.callsign)}</b> EMERGENCIA`,'ISSI '+esc(e.issi)+' → '+esc(e.dst)],
-    emergency_end:['sys','✓',`<b>${esc(e.callsign)}</b> emergencia cancelada`,'ISSI '+esc(e.issi)],
-    speaker:['call','▶',`<b>${esc(e.callsign)}</b> toma la palabra · TG ${esc(e.gssi)}`,'TS'+esc(e.ts)],
-    sds:['sds','✉',`<b>${esc(e.callsign)}</b> SDS → ${esc(e.dst)}`,esc(e.text)],
+  const F=e.issi?flag(e):'',m={call_start:['call','▶',`${F}<b>${esc(e.callsign)}</b> → TG ${esc(e.gssi)}`,sub2(e,e.source==='red'?'Red · TS'+e.ts:'RF · TS'+e.ts)],
+    call_end:['call','■',`${F}<b>${esc(e.callsign)}</b> fin TG ${esc(e.gssi)}`,(e.dur??'')+' s'],
+    register:['reg','+',`${F}<b>${esc(e.callsign)}</b> registrado`,sub2(e,'ISSI '+esc(e.issi))],
+    deregister:['unreg','−',`${F}<b>${esc(e.callsign)}</b> baja`,'ISSI '+esc(e.issi)],
+    emergency:['unreg','🆘',`${F}<b>${esc(e.callsign)}</b> EMERGENCIA`,sub2(e,'ISSI '+esc(e.issi)+' → '+esc(e.dst))],
+    emergency_end:['sys','✓',`${F}<b>${esc(e.callsign)}</b> emergencia cancelada`,'ISSI '+esc(e.issi)],
+    speaker:['call','▶',`${F}<b>${esc(e.callsign)}</b> toma la palabra · TG ${esc(e.gssi)}`,sub2(e,'TS'+esc(e.ts))],
+    sds:['sds','✉',`${F}<b>${esc(e.callsign)}</b> SDS → ${esc(e.dst)}`,esc(e.text)],
     engine:['sys','⚙','Sistema: '+esc(e.state),esc(e.text||'')],config:['sys','⚙','Configuración',esc(e.text||'')]}[e.kind]||['sys','·',esc(e.kind),''];
   return `<div class="row" data-k="${m[0]}"><div class="ico ${m[0]}">${m[1]}</div><div class="main">${m[2]}<div class="sub">${m[3]}</div></div><div class="time">${fmtT(e.t)}</div></div>`}
 function renderEvFull(){const f=$('#evFilter').value;$('#evFull').innerHTML=ST.events.map(evRow).filter(h=>!f||h.includes(`data-k="${f==='reg'?'reg':f}"`)||(f==='reg'&&h.includes('data-k="unreg"'))).join('')||'<div class="hint">Sin eventos</div>'}
@@ -622,6 +642,8 @@ function spark(){const a=ST.activity,W=600,H=90,mx=Math.max(3,...a),st=W/(a.leng
 function meter(id,v,max,txt,hotAt){const el=$(id);if(v==null){el.querySelector('i').style.width='0';return}
   el.querySelector('i').style.width=Math.min(100,v/max*100)+'%';el.classList.toggle('hot',v>=hotAt)}
 function sys(){const s=ST.system||{};
+  const r=ST.radioid;if(r){$('#ridSt').textContent=(r.enabled?'':'desactivada · ')+(r.count?r.count.toLocaleString('es-ES')+' indicativos · ':'')+r.status+(r.updated?' · '+new Date(r.updated*1000).toLocaleString('es-ES'):'');
+    if(!sys._rid){sys._rid=1;$('#ridUrl').value=r.url||'';$('#ridH').value=r.refresh_hours||24;$('#ridEn').checked=!!r.enabled}}
   $('#hw').innerHTML=[['Modelo',s.model],['Host',s.hostname],['IP',(s.ip||[]).join(' ')],['Versión',s.version],['Uptime daemon',ago(Date.now()/1000-ST.uptime).replace(' ',' ')]]
     .map(([k,v])=>`<div class="row"><div class="main"><div class="sub">${k}</div><b class="mono">${esc(v||'—')}</b></div></div>`).join('');
   meter('#mCpu',s.cpu_pct,100,0,85);$('#tCpu').textContent=(s.cpu_pct??'—')+' %';
@@ -851,6 +873,9 @@ function applyLocal(url,b){
 $$('[data-save]').forEach(b=>b.onclick=()=>post('api/config',payload(b.dataset.save)));
 $$('[data-svc]').forEach(b=>b.onclick=()=>{if(b.dataset.svc!=='stop'||confirmBox('¿Parar la BTS?'))post('api/service/'+b.dataset.svc,{})});
 $('#reboot').onclick=()=>{if(confirmBox('¿Reiniciar la Raspberry?'))post('api/reboot',{})};
+const ridBody=()=>({enabled:$('#ridEn').checked,url:$('#ridUrl').value.trim(),refresh_hours:+$('#ridH').value||24});
+$('#ridSave').onclick=()=>post('api/radioid',ridBody());
+$('#ridUpd').onclick=async()=>{if(await post('api/radioid',{...ridBody(),update:true}))setTimeout(fetchState,1500)};
 $('#setPass').onclick=()=>post('api/password',{new:$('#newPass').value});
 function confirmBox(m){if(DEMO)return true;try{return window.confirm(m)}catch(e){return true}}
 $('#lOk').onclick=async()=>{AUTH=btoa($('#lUser').value+':'+$('#lPass').value);
@@ -865,7 +890,9 @@ $('#logRefresh').onclick=loadLog;
 const demoLog=[];
 function startDemo(){if(DEMO)return;DEMO=true;
   const now=()=>Date.now()/1000;
-  const U=[['1000001','EA0DM1','Operador 1'],['1000002','EA0DM2','Operador 2'],['1000003','EA0DM3','Operador 3'],['1000004','EA0DM4','Operador 4'],['1000005','EA0DM5','Operador 5'],['1000006','EA0DM6','Operador 6']];
+  const U=[['2140001','EA0DM1','Operador 1','Córdoba','Andalucía','España','es'],['2140002','EA0DM2','Operador 2','Madrid','','España','es'],['2140003','EA0DM3','Operador 3','Valencia','','España','es'],
+    ['2680001','CT0DM1','Operador 4','Lisboa','','Portugal','pt'],['2220001','IZ0DM1','Operador 5','Roma','Lazio','Italia','it'],['2080001','F0DM1','Operador 6','Lyon','','Francia','fr']];
+  const I=u=>({issi:u[0],callsign:u[1],name:u[2],city:u[3],region:u[4],country:u[5],cc:u[6],dmr:true});
   CFG={station:{name:'EA Station',callsign:'EA0DM1',location:'Demo'},network:{mcc:901,mnc:1,core_host:'core.ejemplo.net',core_port:443,core_tls:true,core_user:'1000001',core_pass:''},
     rf:{enabled:true,device:'driver=sx',dl_freq_hz:438000000,duplex_hz:-10000000,ppm_err:0,sample_rate:0,rx_antenna:'',tx_antenna:'',gains:{rx_gain_lna:30}},
     cell:{freq_band:4,duplex_spacing:7,freq_offset:0,location_area:2,colour_code:1,timezone:'Europe/Madrid',local_ssi_ranges:[[0,90]],system_wide_services:true,voice_service:true,
@@ -878,21 +905,21 @@ function startDemo(){if(DEMO)return;DEMO=true;
       {id:'core-lan',name:'Core en casa (LAN)',core_host:'10.0.0.50',core_port:9000,core_tls:false,mcc:901,mnc:1,core_user:'1000001',core_pass:'••••',talkgroups:[214,91],timers:{reconnect_delay_secs:5,backhaul_hysteresis_secs:0}},
       {id:'pruebas',name:'Servidor de pruebas',core_host:'tetra.ejemplo.net',core_port:9000,core_tls:true,mcc:901,mnc:2,core_user:'1000001',core_pass:'',talkgroups:[91,214]}]};
   ST={engine:'demo',demo:true,nextion:'conectada en /dev/serial0',terminals:[],timeslots:{1:{use:'MCCH'},2:null,3:null,4:null},events:[],activity:Array.from({length:60},()=>Math.random()<.4?Math.floor(Math.random()*4):0),
-    uptime:now()-3600*5.3,calls_today:37,sds_today:6,config:CFG,system:{model:'Raspberry Pi 3 Model B Plus Rev 1.3',hostname:'eastation',ip:['10.0.0.20','10.0.0.21'],version:'0.3.0',cpu_pct:23,mem_pct:41,disk_pct:18,temp_c:52.4}};
+    radioid:{enabled:true,url:'https://radioid.net/static/user.csv',refresh_hours:24,count:287412,updated:now()-7200,status:'lista'},uptime:now()-3600*5.3,calls_today:37,sds_today:6,config:CFG,system:{model:'Raspberry Pi 3 Model B Plus Rev 1.3',hostname:'eastation',ip:['10.0.0.20','10.0.0.21'],version:'0.3.0',cpu_pct:23,mem_pct:41,disk_pct:18,temp_c:52.4}};
   const ev=(k,o)=>{const e={t:now(),kind:k,...o};ST.events.unshift(e);ST.events.length=Math.min(ST.events.length,300);
     demoLog.push(new Date().toISOString()+' INFO tetra_entities '+k+' '+JSON.stringify(o));if(demoLog.length>300)demoLog.shift()};
-  const reg=u=>{let t=ST.terminals.find(x=>x.issi===u[0]);if(!t){t={issi:u[0],callsign:u[1],name:u[2]};ST.terminals.push(t)}
-    Object.assign(t,{online:true,last:now(),rssi:-55-Math.floor(Math.random()*45)});ST.terminals.sort((a,b)=>b.last-a.last);ev('register',{issi:u[0],callsign:u[1]})};
+  const reg=u=>{let t=ST.terminals.find(x=>x.issi===u[0]);if(!t){t=I(u);ST.terminals.push(t)}
+    Object.assign(t,{online:true,last:now(),rssi:-55-Math.floor(Math.random()*45)});ST.terminals.sort((a,b)=>b.last-a.last);ev('register',I(u))};
   U.slice(0,4).forEach(reg);ev('engine',{state:'up',text:'BTS en servicio · MCC 901 MNC 1'});
   fillForms();render();
   (function loop(){setTimeout(()=>{const r=Math.random();
     if(r<.55){const u=U[Math.floor(Math.random()*U.length)],tg=CFG.talkgroups[Math.floor(Math.random()*CFG.talkgroups.length)],src=Math.random()<.35?'red':'rf';
-      const ts=[2,3,4].find(n=>!ST.timeslots[n])||2;ST.timeslots[ts]={use:'voz',issi:u[0],callsign:u[1],gssi:String(tg),since:now(),source:src};
-      ST.calls_today++;ST.activity[59]++;ev('call_start',{issi:u[0],callsign:u[1],gssi:String(tg),ts,source:src});render();
-      setTimeout(()=>{const s=ST.timeslots[ts];ST.timeslots[ts]=null;ev('call_end',{ts,callsign:u[1],gssi:String(tg),dur:+(now()-s.since).toFixed(1)});render();loop()},2000+Math.random()*7000);return}
+      const ts=[2,3,4].find(n=>!ST.timeslots[n])||2;ST.timeslots[ts]={use:'voz',...I(u),gssi:String(tg),since:now(),source:src};
+      ST.calls_today++;ST.activity[59]++;ev('call_start',{...I(u),gssi:String(tg),ts,source:src});render();
+      setTimeout(()=>{const s=ST.timeslots[ts];ST.timeslots[ts]=null;ev('call_end',{...I(u),ts,gssi:String(tg),dur:+(now()-s.since).toFixed(1)});render();loop()},2000+Math.random()*7000);return}
     if(r<.75)reg(U[Math.floor(Math.random()*U.length)]);
-    else if(r<.85){const u=U[Math.floor(Math.random()*U.length)];ST.sds_today++;ev('sds',{issi:u[0],callsign:u[1],dst:'214',text:['Buenas tardes','Probando EA Station','73!','¿Me copias?'][Math.floor(Math.random()*4)]})}
-    else{const t=ST.terminals.find(x=>x.online);if(t){t.online=false;ev('deregister',{issi:t.issi,callsign:t.callsign})}}
+    else if(r<.85){const u=U[Math.floor(Math.random()*U.length)];ST.sds_today++;ev('sds',{...I(u),dst:'214',text:['Buenas tardes','Probando EA Station','73!','¿Me copias?'][Math.floor(Math.random()*4)]})}
+    else{const t=ST.terminals.find(x=>x.online);if(t){t.online=false;ev('deregister',{...t})}}
     ST.system.cpu_pct=Math.round(15+Math.random()*25);ST.system.temp_c=50+Math.random()*6;render();loop()},2500+Math.random()*4000)})();
   setInterval(()=>{ST.activity.push(0);ST.activity.shift()},60000);
   ST.link='demo';ST.brew=true;let tq=0;
