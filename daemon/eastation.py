@@ -17,7 +17,7 @@ import threading, time, collections
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
 
-VERSION = "0.11.0"
+VERSION = "0.12.0"
 ETC = "/etc/eastation"
 MASK = "••••"
 PROFILE_NET_KEYS = ("mcc", "mnc", "core_host", "core_port", "core_tls", "core_user", "core_pass")
@@ -385,6 +385,68 @@ class Updater:
 
 UPD = None
 
+# ------------------------------------------------------------ Last Heard
+class LastHeard:
+    """Historial de transmisiones (un registro por cada vez que alguien habla) en SQLite."""
+    FIELDS = ("start", "dur", "issi", "callsign", "name", "city", "region", "country", "cc",
+              "gssi", "ts", "source")
+
+    def __init__(self, cfg, path):
+        import sqlite3
+        self.cfg = cfg; self.lock = threading.Lock(); self.last_prune = 0
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        self.db = sqlite3.connect(path, check_same_thread=False)
+        self.db.execute("CREATE TABLE IF NOT EXISTS calls (id INTEGER PRIMARY KEY AUTOINCREMENT, start REAL, dur REAL,"
+                        " issi TEXT, callsign TEXT, name TEXT, city TEXT, region TEXT, country TEXT, cc TEXT,"
+                        " gssi TEXT, ts INTEGER, source TEXT)")
+        self.db.execute("CREATE INDEX IF NOT EXISTS calls_issi ON calls(issi)")
+        self.db.execute("CREATE INDEX IF NOT EXISTS calls_start ON calls(start)")
+        self.db.commit()
+
+    def add(self, seg, end):
+        dur = round(end - seg["since"], 1)
+        if not seg.get("issi") or dur < 0.3: return
+        row = {"start": seg["since"], "dur": dur, **{k: seg.get(k, "") for k in self.FIELDS[2:]}}
+        row["ts"] = int(seg.get("ts") or 0)
+        with self.lock:
+            cur = self.db.execute(f"INSERT INTO calls ({','.join(self.FIELDS)}) VALUES ({','.join('?' * len(self.FIELDS))})",
+                                  [row[k] for k in self.FIELDS])
+            self.db.commit(); row["id"] = cur.lastrowid
+            if time.time() - self.last_prune > 86400: self.prune()
+        S.live({"kind": "lh", **row})
+
+    def prune(self):
+        days = int(self.cfg.data["lastheard"].get("keep_days") or 90)
+        self.db.execute("DELETE FROM calls WHERE start < ?", (time.time() - days * 86400,))
+        self.db.commit(); self.last_prune = time.time()
+
+    def query(self, limit=100, unique=False, tg="", q="", source=""):
+        where, args = [], []
+        if tg: where.append("gssi = ?"); args.append(str(tg))
+        if source in ("rf", "red"): where.append("source = ?"); args.append(source)
+        if q:
+            where.append("(callsign LIKE ? OR name LIKE ? OR city LIKE ? OR region LIKE ? OR country LIKE ? OR issi LIKE ?)")
+            args += ["%" + q + "%"] * 6
+        w = (" WHERE " + " AND ".join(where)) if where else ""
+        cols = "id," + ",".join(self.FIELDS)
+        with self.lock:
+            if unique:
+                sql = (f"SELECT {cols}, n FROM calls JOIN (SELECT MAX(id) AS mid, COUNT(*) AS n FROM calls{w} GROUP BY issi)"
+                       f" ON id = mid ORDER BY id DESC LIMIT ?")
+            else:
+                sql = f"SELECT {cols}, 1 FROM calls{w} ORDER BY id DESC LIMIT ?"
+            rows = self.db.execute(sql, args + [int(limit)]).fetchall()
+            tgs = [r[0] for r in self.db.execute("SELECT gssi FROM calls GROUP BY gssi ORDER BY COUNT(*) DESC LIMIT 30")]
+            total = self.db.execute("SELECT COUNT(*) FROM calls").fetchone()[0]
+        keys = ("id",) + self.FIELDS + ("count",)
+        return {"rows": [dict(zip(keys, r)) for r in rows], "tgs": tgs, "total": total,
+                "keep_days": int(self.cfg.data["lastheard"].get("keep_days") or 90)}
+
+    def clear(self):
+        with self.lock: self.db.execute("DELETE FROM calls"); self.db.commit()
+
+LH = None
+
 DEFAULT_CFG = {
     "station": {"name": "EA Station", "callsign": "N0CALL", "location": "",
                 "lat": 0.0, "lon": 0.0},
@@ -422,6 +484,8 @@ DEFAULT_CFG = {
     "talkgroups": [9, 214, 91],
     # Base de datos de DMR ID: indicativo, nombre, ciudad y país de quien habla
     "radioid": {"enabled": True, "url": "https://radioid.net/static/user.csv", "refresh_hours": 24},
+    # Historial de quién ha hablado (Last Heard)
+    "lastheard": {"keep_days": 90},
     # Actualizaciones del panel desde GitHub
     "update": {"repo": "ea7bw1809/eastation", "branch": "main", "auto_check": True},
     # Perfiles de conexión a distintos servidores Brew. Uno está activo.
@@ -468,6 +532,7 @@ class State:
         self.link_ok = False
         self.brew = None               # True/False según el motor, None = desconocido
         self.calls = {}                # call_id -> (ts, gssi)
+        self.segs = {}                 # ts -> tramo en curso (quién habla ahora) para Last Heard
 
     def live(self, ev):
         """Envía al panel sin guardarlo en el historial (datos RF en tiempo real)."""
@@ -507,6 +572,21 @@ class State:
 
     PUBLIC = ("name", "city", "region", "country", "cc", "dmr")
 
+    def speaker(self, ts, issi, source):
+        """Cambia quien habla dentro de una llamada en curso: cierra su tramo y abre otro."""
+        inf = self.info(issi); now = time.time()
+        with self.lock:
+            slot = self.timeslots.get(ts)
+            if not slot: return inf
+            slot.update({k: inf[k] for k in self.PUBLIC}, issi=str(issi), callsign=inf["callsign"], source=source)
+            old = self.segs.pop(ts, None)
+            if old and old.get("issi") == str(issi):      # mismo que ya hablaba: seguir el tramo
+                self.segs[ts] = old; old = None
+            else:
+                self.segs[ts] = dict(slot, ts=ts, since=now)
+        if old and LH: LH.add(old, now)
+        return inf
+
     # --- acciones del parser
     def register(self, issi, rssi=None):
         inf = self.info(issi); cs = inf["callsign"]
@@ -534,6 +614,9 @@ class State:
             self.activity[-1] += 1
             if issi and str(issi) in self.terminals:
                 self.terminals[str(issi)]["last"] = time.time()
+            old = self.segs.pop(ts, None)
+            self.segs[ts] = dict(self.timeslots[ts], ts=ts)
+        if old and LH: LH.add(old, time.time())
         self.emit("call_start", issi=str(issi or ""), callsign=cs, gssi=str(gssi or "?"), ts=ts, source=source)
 
     def call_end(self, gssi=None, issi=None):
@@ -545,6 +628,8 @@ class State:
                     hit = (n, s); self.timeslots[n] = None; break
         if hit:
             n, s = hit
+            with self.lock: seg = self.segs.pop(n, None)
+            if seg and LH: LH.add(seg, time.time())
             self.emit("call_end", ts=n, issi=s.get("issi", ""), callsign=s["callsign"], gssi=str(gssi or s["gssi"]),
                       dur=round(time.time() - s["since"], 1), source=s["source"])
 
@@ -994,11 +1079,9 @@ class EngineLink:
         elif t == "speaker_changed":
             info = S.calls.get(m.get("call_id"))
             if info and info[0]:
-                issi = str(m.get("speaker_issi")); inf = S.info(issi); cs = inf["callsign"]
-                with S.lock:
-                    slot = S.timeslots.get(info[0])
-                    if slot: slot.update({k: inf[k] for k in S.PUBLIC}, issi=issi, callsign=cs,
-                                         source="rf" if S.terminals.get(issi, {}).get("online") else "red")
+                issi = str(m.get("speaker_issi"))
+                inf = S.speaker(info[0], issi, "rf" if S.terminals.get(issi, {}).get("online") else "red")
+                cs = inf["callsign"]
                 S.emit("speaker", issi=issi, callsign=cs, gssi=info[1], ts=info[0])
         elif t == "call_ended":
             info = S.calls.pop(m.get("call_id"), None)
@@ -1255,6 +1338,12 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {"lines": list(S.rawlog)[-n:]})
         if p == "/api/events": return self._sse()
         if p == "/api/update": return self._send(200, UPD.info())
+        if p == "/api/lastheard":
+            qs = parse_qs(u.query); g = lambda k, d="": qs.get(k, [d])[0]
+            try: lim = max(1, min(500, int(g("limit", "100"))))
+            except ValueError: lim = 100
+            return self._send(200, LH.query(lim, g("unique") in ("1", "true"), g("tg").strip(),
+                                            g("q").strip()[:40], g("source")))
         if p == "/api/engine-config":
             if not self._auth(): return
             txt = build_engine_toml(self.cfg)
@@ -1374,6 +1463,15 @@ class Handler(BaseHTTPRequestHandler):
                 if self.demo: return self._send(200, {"ok": True, "msg": "demo: no se descarga"})
                 RID.kick.set(); return self._send(200, {"ok": True, "msg": "Actualizando en segundo plano"})
             return self._send(200, {"ok": True})
+        if p == "/api/lastheard/settings":
+            try: d = max(1, min(3650, int(body.get("keep_days", 90))))
+            except Exception: return self._send(400, {"ok": False, "error": "días no válidos"})
+            self.cfg.data["lastheard"] = {"keep_days": d}
+            if not self.demo: self.cfg.save()
+            with LH.lock: LH.prune()
+            return self._send(200, {"ok": True})
+        if p == "/api/lastheard/clear":
+            LH.clear(); return self._send(200, {"ok": True})
         if p.startswith("/api/update/"):
             act = p.rsplit("/", 1)[-1]
             if act == "settings":
@@ -1435,9 +1533,10 @@ def main():
     cfg = Config(a.etc)
     Handler.cfg, Handler.web, Handler.demo = cfg, a.web, a.demo
     load_users(os.path.join(a.etc, "users.csv"))
-    global NX, RID, UPD
+    global NX, RID, UPD, LH
     RID = RadioID(cfg, os.path.join(a.data, "radioid.sqlite"))
     if not a.demo: threading.Thread(target=RID.loop, daemon=True).start()
+    LH = LastHeard(cfg, os.path.join(a.data, "lastheard.sqlite"))
     UPD = Updater(cfg, os.path.dirname(os.path.dirname(os.path.realpath(__file__))), os.path.realpath(a.web))
     if not a.demo: threading.Thread(target=UPD.loop, daemon=True).start()
     NX = Nextion(cfg)
