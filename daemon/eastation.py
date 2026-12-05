@@ -17,7 +17,7 @@ import threading, time, collections
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
 
-VERSION = "0.8.0"
+VERSION = "0.8.4"
 ETC = "/etc/eastation"
 MASK = "••••"
 PROFILE_NET_KEYS = ("mcc", "mnc", "core_host", "core_port", "core_tls", "core_user", "core_pass")
@@ -91,7 +91,7 @@ DEFAULT_CFG = {
            "ppm_err": 0.0, "sample_rate": 0, "rx_antenna": "", "tx_antenna": "",
            "gains": {}},
     # [cell_info]
-    "cell": {"freq_band": 4, "duplex_spacing": 4, "freq_offset": 0, "location_area": 1,
+    "cell": {"freq_band": 4, "duplex_spacing": 7, "freq_offset": 0, "location_area": 2, "late_entry_supported": True,
              "colour_code": 1, "timezone": "Europe/Madrid", "local_ssi_ranges": [[0, 90]],
              "system_wide_services": True, "voice_service": True,
              "flags": {"registration": True, "deregistration": True, "priority_cell": False,
@@ -107,7 +107,7 @@ DEFAULT_CFG = {
                "periodic_registration_secs": 3600,
                "release_group_on_same_speaker_retake": False,
                "reconnect_delay_secs": 15, "backhaul_hysteresis_secs": 3},
-    "brew_features": {"feature_sds_enabled": True},
+    "brew_features": {"feature_sds_enabled": True, "feature_rssi_export": True},
     "advanced": {"extra_toml": ""},
     # acceso interno al panel del motor (solo 127.0.0.1) para leer eventos y datos RF
     "engine_dash": {"user": "eastation", "password": "", "port": 8443},
@@ -123,6 +123,9 @@ DEFAULT_CFG = {
     "web": {"admin_user": "admin", "admin_pass_sha256":
             hashlib.sha256(b"eastation").hexdigest()},
 }
+
+# Tabla ETSI de separación dúplex para la banda de 400 MHz (freq_band = 4): Hz -> índice SYSINFO
+DUPLEX_400 = {10_000_000: 0, 7_000_000: 1, 0: 2, 8_000_000: 3, 5_000_000: 4, 9_500_000: 5}
 
 # Rangos válidos (los del config de ejemplo de FlowStation). (min, max, ¿0 permitido?)
 RANGES = {
@@ -389,15 +392,17 @@ def build_engine_toml(cfg):
         if re.fullmatch(r"[rt]x_gain_[a-z0-9_]+", k): L.append(f"{k} = {float(v)}")
     L += ["", "[net_info]", f"mcc = {int(net['mcc'])}", f"mnc = {int(net['mnc'])}", "",
           "[cell_info]", f"freq_band = {int(cell['freq_band'])}", f"main_carrier = {main_carrier}"]
-    if abs(dx) == 5_000_000:
-        L.append("duplex_spacing = 4")
-    else:
+    idx = DUPLEX_400.get(abs(dx))
+    if idx is not None:      # separación estándar: va en SYSINFO y el terminal sabe dónde transmitir
+        L.append(f"duplex_spacing = {idx}")
+    else:                    # no estándar: solo vale si los terminales tienen esa tabla personalizada
         L += [f"duplex_spacing = {int(cell['duplex_spacing'])}", f"custom_duplex_spacing = {abs(dx)}"]
     L += [f"freq_offset = {off}", f"reverse_operation = {_tv(dx > 0)}",
           f"location_area = {int(cell['location_area'])}", f"colour_code = {int(cell['colour_code'])}"]
     if cell.get("timezone"): L.append(f"timezone = {_tv(cell['timezone'])}")
     L += [f"local_ssi_ranges = {_tv(cell['local_ssi_ranges'])}",
           f"system_wide_services = {_tv(bool(cell['system_wide_services']))}",
+          f"late_entry_supported = {_tv(bool(cell.get('late_entry_supported', True)))}",
           f"voice_service = {_tv(bool(cell['voice_service']))}", "# temporizadores"]
     for k in ("hangtime_secs", "call_timeout_secs", "ul_inactivity_secs", "periodic_registration_secs"):
         L.append(f"{k} = {int(tm[k])}")
@@ -1064,10 +1069,18 @@ def main():
         threading.Thread(target=demo_loop, args=(cfg,), daemon=True).start()
         threading.Thread(target=demo_rf, daemon=True).start()
     else:
-        if not os.path.exists(cfg.data["engine"]["output"]):   # primer arranque de la imagen
-            print("generando config del motor:", render_engine_config(cfg))
-        if getattr(cfg, "_dirty", False):          # credenciales internas nuevas -> aplicar al motor
-            cfg.save(); render_engine_config(cfg); systemctl("try-restart", cfg.data["engine"]["unit"])
+        # Al arrancar (p. ej. tras actualizar EA Station) se regenera el config del motor;
+        # si ha cambiado, se reinicia el motor para aplicarlo.
+        if getattr(cfg, "_dirty", False): cfg.save()
+        out = cfg.data["engine"]["output"]
+        try:
+            with open(out) as f: before = f.read()
+        except FileNotFoundError: before = None
+        ok, msg = render_engine_config(cfg)
+        print("config del motor:", ok, msg)
+        if ok and before is not None:
+            with open(out) as f:
+                if f.read() != before: systemctl("try-restart", cfg.data["engine"]["unit"])
         EngineLink(cfg)
         parser = LogParser(os.path.join(a.etc, "patterns.json"))
         threading.Thread(target=follow_journal, args=(cfg.data["engine"]["journal_unit"], parser),

@@ -166,6 +166,7 @@ textarea:focus{border-color:var(--acc)}
 .prof .btn{padding:6px 12px;font-size:13px}
 .pedit{border-top:1px solid var(--line);margin-top:14px;padding-top:6px}
 html,body{overflow-x:clip}
+[hidden]{display:none!important}
 .toast{opacity:0;pointer-events:none}.toast.on{opacity:1}
 @media(max-width:640px){header{flex-wrap:wrap;gap:8px;padding:10px 14px}.hspace{flex-basis:100%;height:0}#clock{display:none}nav,main{padding-left:14px;padding-right:14px}}
 footer{color:var(--dim);font-size:11px;text-align:center;padding:10px}
@@ -260,6 +261,7 @@ footer{color:var(--dim);font-size:11px;text-align:center;padding:10px}
         <label>Separación dúplex (MHz)<input id="fDx" type="number" step="0.1" inputmode="decimal"><span class="hint">Negativo = subida por debajo de la bajada</span></label>
         <label>Subida UL · RX (MHz)<input id="fUl" disabled></label>
         <label>Main carrier<input id="fMc" disabled><span class="hint" id="fDxInfo"></span></label>
+        <label id="fDxiL">Índice dúplex en SYSINFO<input id="fDxi" type="number" min="0" max="7"><span class="hint">Con dúplex no estándar: el índice que tus walkies tienen asociado a esa separación en su tabla personalizada</span></label>
         <label>Offset de canal<select id="fOff"><option value="0">0 Hz</option><option value="6250">+6,25 kHz</option><option value="-6250">−6,25 kHz</option><option value="12500">+12,5 kHz</option></select></label>
       </div>
       <div class="btns"><button class="btn p" data-save="freq">Guardar y reiniciar BTS</button></div>
@@ -414,7 +416,7 @@ footer{color:var(--dim);font-size:11px;text-align:center;padding:10px}
 <script>
 (()=>{
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
-let ST=null, CFG=null, DEMO=false, AUTH=sessionStorageGet('ea_auth'), pending=null;
+let EVER_OK=false, FAILS=0, ST=null, CFG=null, DEMO=false, AUTH=sessionStorageGet('ea_auth'), pending=null;
 function sessionStorageGet(k){try{return sessionStorage.getItem(k)}catch(e){return null}}
 function sessionStorageSet(k,v){try{sessionStorage.setItem(k,v)}catch(e){}}
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -431,9 +433,13 @@ setInterval(()=>$('#clock').textContent=new Date().toLocaleTimeString('es-ES'),1
 /* ---------- datos ---------- */
 async function fetchState(){
   if(DEMO){render();return}
-  try{const r=await fetch('api/state',{cache:'no-store'});if(!r.ok)throw 0;ST=await r.json();
+  try{const r=await fetch('api/state',{cache:'no-store'});if(!r.ok)throw 0;ST=await r.json();EVER_OK=true;FAILS=0;
       if(!CFG){CFG=ST.config;fillForms()}render()}
-  catch(e){startDemo()}
+  catch(e){FAILS++;
+    // Con la Pi: nunca pasar a demo; solo avisar y seguir reintentando.
+    if(EVER_OK){$('#engTxt').textContent='sin conexión con la Pi';$('#engDot').className='dot bad';return}
+    // Sin Pi (vista previa o fichero): demo tras varios intentos fallidos.
+    if(FAILS>=3||location.protocol==='file:')startDemo();else setTimeout(fetchState,1500)}
 }
 function connectSSE(){
   if(DEMO||!window.EventSource)return;
@@ -523,7 +529,7 @@ setInterval(()=>{const o=$('#onair');if(o._since){const d=$('#dur');if(d)d.textC
 
 /* ---------- formularios ---------- */
 function fillForms(){const c=CFG;
-  $('#fDl').value=mhz(c.rf.dl_freq_hz);$('#fDx').value=(c.rf.duplex_hz/1e6).toFixed(3);$('#fOff').value=c.cell.freq_offset;
+  $('#fDl').value=mhz(c.rf.dl_freq_hz);$('#fDxi').value=c.cell.duplex_spacing??7;$('#fDx').value=(c.rf.duplex_hz/1e6).toFixed(3);$('#fOff').value=c.cell.freq_offset;
   $('#rEn').checked=!!c.rf.enabled;$('#rDev').value=c.rf.device||'';$('#rPpm').value=c.rf.ppm_err;$('#rSr').value=c.rf.sample_rate||0;
   $('#rRxa').value=c.rf.rx_antenna||'';$('#rTxa').value=c.rf.tx_antenna||'';
   gains=Object.entries(c.rf.gains||{});renderGains();
@@ -582,7 +588,7 @@ $('#pSave').onclick=()=>saveProfile(false);
 $('#pSaveAct').onclick=()=>saveProfile(true);
 function calc(){const dl=parseFloat($('#fDl').value)*1e6,dx=parseFloat($('#fDx').value)*1e6,off=+$('#fOff').value;
   $('#fUl').value=isNaN(dl+dx)?'':mhz(dl+dx);$('#fMc').value=isNaN(dl)?'':Math.round((dl-off-4e8)/25e3);
-  $('#fDxInfo').textContent=isNaN(dx)?'':Math.abs(dx)===5e6?'Dúplex estándar (5 MHz)':'Dúplex personalizado: tus terminales deben tenerlo programado'}
+  const DX={1e7:0,7e6:1,0:2,8e6:3,5e6:4,9.5e6:5},ix=DX[Math.abs(dx)];$('#fDxiL').hidden=ix!=null;$('#fDxInfo').textContent=isNaN(dx)?'':ix!=null?'Dúplex estándar ETSI (índice '+ix+')':'Dúplex no estándar: tus terminales deben tener esa tabla personalizada'}
 $('#fDl').oninput=$('#fDx').oninput=$('#fOff').onchange=calc;
 
 /* ---------- campos de temporizadores y ajustes ---------- */
@@ -601,7 +607,8 @@ const AJ_CELL=[
  ['timezone','Zona horaria','text','Hora que se envía a los terminales (p. ej. Europe/Madrid).'],
  ['local_ssi_ranges','Rangos SSI locales','text','Rangos que se quedan en la BTS y no van al core. Formato: 0-90, 100-199'],
  ['system_wide_services','Servicios de toda la red','bool','Apagado = modo fallback (se ignora si hay conexión Brew).'],
- ['voice_service','Servicio de voz','bool','']];
+ ['voice_service','Servicio de voz','bool',''],
+ ['late_entry_supported','Entrada tardía','bool','Permite a un terminal unirse a una llamada de grupo ya empezada.']];
 const AJ_FLAGS=[['registration','Registro','bool',''],['deregistration','Baja de terminales (detach)','bool',''],['priority_cell','Celda prioritaria','bool',''],
  ['no_minimum_mode','Sin modo mínimo','bool',''],['migration','Migración','bool',''],['circuit_mode_data_service','Datos en modo circuito','bool',''],
  ['aie_service','Cifrado de interfaz aire (AIE)','bool',''],['sndcp_service','Datos por paquetes (SNDCP)','bool',''],['advanced_link','Advanced link','bool','']];
@@ -695,7 +702,7 @@ function renderGains(){$('#gList').innerHTML=gains.map(([k,v],i)=>`<div class="g
   $$('[data-gk]').forEach(e=>e.oninput=()=>gains[e.dataset.gk][0]=e.value.trim());
   $$('[data-gv]').forEach(e=>e.oninput=()=>gains[e.dataset.gv][1]=+e.value);
   $$('[data-gd]').forEach(e=>e.onclick=()=>{gains.splice(+e.dataset.gd,1);renderGains()})}
-$('#gSx').onclick=()=>{const have=new Set(gains.map(g=>g[0]));[['rx_gain_lna',30],['rx_gain_pga',12],['tx_gain_dac',0],['tx_gain_mixer',0]].forEach(g=>{if(!have.has(g[0]))gains.push(g)});renderGains();toast('Ajusta los valores y guarda')};
+$('#gSx').onclick=()=>{const have=new Set(gains.map(g=>g[0]));[['rx_gain_lna',42],['rx_gain_pga',16],['tx_gain_dac',9],['tx_gain_mixer',30]].forEach(g=>{if(!have.has(g[0]))gains.push(g)});renderGains();toast('Ajusta los valores y guarda')};
 $('#gLime').onclick=()=>{const have=new Set(gains.map(g=>g[0]));[['rx_gain_lna',30],['rx_gain_tia',9],['rx_gain_pga',12],['tx_gain_pad',50],['tx_gain_iamp',0]].forEach(g=>{if(!have.has(g[0]))gains.push(g)});renderGains();toast('Ajusta los valores y guarda')};
 $('#gAdd').onclick=()=>{gains.push(['rx_gain_lna',30]);renderGains()};
 $('#tmDefaults').onclick=()=>{renderFields('#tmCall','timers',TM_DEF,TM_CALL);renderFields('#tmBrew','timers',TM_DEF,TM_BREW);renderTmInfo();toast('Valores por defecto cargados (pulsa Guardar)')};
@@ -706,7 +713,7 @@ $('#ajView').onclick=async()=>{const o=$('#ajOut');o.hidden=false;
   const r=await fetch('api/engine-config',{headers:{'Authorization':'Basic '+AUTH}});o.textContent=r.ok?await r.text():'Error '+r.status};
 
 function payload(kind){
-  if(kind==='freq')return{rf:{dl_freq_hz:Math.round(parseFloat($('#fDl').value)*1e6),duplex_hz:Math.round(parseFloat($('#fDx').value)*1e6)},cell:{freq_offset:+$('#fOff').value}};
+  if(kind==='freq')return{rf:{dl_freq_hz:Math.round(parseFloat($('#fDl').value)*1e6),duplex_hz:Math.round(parseFloat($('#fDx').value)*1e6)},cell:{freq_offset:+$('#fOff').value,duplex_spacing:Math.max(0,Math.min(7,+$('#fDxi').value||0))}};
   if(kind==='hw'){const g={};gains.forEach(([k,v])=>{if(k)g[k]=v});
     return{rf:{enabled:$('#rEn').checked,device:$('#rDev').value.trim(),ppm_err:+$('#rPpm').value||0,sample_rate:+$('#rSr').value||0,rx_antenna:$('#rRxa').value.trim(),tx_antenna:$('#rTxa').value.trim(),gains:g}}}
   if(kind==='nx'){const L=i=>$(i).value.split('\n').map(x=>x.trim()).filter(Boolean);
@@ -758,7 +765,7 @@ function startDemo(){if(DEMO)return;DEMO=true;
   const U=[['1000001','EA0DM1','Operador 1'],['1000002','EA0DM2','Operador 2'],['1000003','EA0DM3','Operador 3'],['1000004','EA0DM4','Operador 4'],['1000005','EA0DM5','Operador 5'],['1000006','EA0DM6','Operador 6']];
   CFG={station:{name:'EA Station',callsign:'EA0DM1',location:'Demo'},network:{mcc:901,mnc:1,core_host:'core.ejemplo.net',core_port:443,core_tls:true,core_user:'1000001',core_pass:''},
     rf:{enabled:true,device:'driver=sx',dl_freq_hz:438000000,duplex_hz:-10000000,ppm_err:0,sample_rate:0,rx_antenna:'',tx_antenna:'',gains:{rx_gain_lna:30}},
-    cell:{freq_band:4,duplex_spacing:4,freq_offset:0,location_area:1,colour_code:1,timezone:'Europe/Madrid',local_ssi_ranges:[[0,90]],system_wide_services:true,voice_service:true,
+    cell:{freq_band:4,duplex_spacing:7,freq_offset:0,location_area:2,colour_code:1,timezone:'Europe/Madrid',local_ssi_ranges:[[0,90]],system_wide_services:true,voice_service:true,
       flags:{registration:true,deregistration:true,priority_cell:false,no_minimum_mode:false,migration:false,circuit_mode_data_service:false,aie_service:false,sndcp_service:false,advanced_link:false},
       reselect:{enabled:false,slow_threshold_db:20,fast_threshold_db:10,slow_hysteresis_db:10,fast_hysteresis_db:6},home_text:'EA Station',home_interval:96,issi_whitelist:[]},
     timers:{...TM_DEF},advanced:{extra_toml:''},
