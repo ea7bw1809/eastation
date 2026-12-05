@@ -17,7 +17,7 @@ import threading, time, collections
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
 
-VERSION = "0.15.0"
+VERSION = "0.16.0"
 ETC = "/etc/eastation"
 MASK = "••••"
 PROFILE_NET_KEYS = ("mcc", "mnc", "core_host", "core_port", "core_tls", "core_user", "core_pass")
@@ -196,12 +196,22 @@ class RadioID:
         import csv, io, sqlite3, urllib.request
         if self.busy: return False, "ya se está actualizando"
         self.busy = True
-        tmp_csv, tmp_db = self.path + ".csv.part", self.path + ".part"
+        tmp_csv, tmp_db = "/tmp/eastation-radioid.csv", self.path + ".part"   # el CSV va a /tmp (RAM), no a la SD
         try:
             os.makedirs(os.path.dirname(self.path), exist_ok=True)
             req = urllib.request.Request(self.c["url"], headers={"User-Agent": "EAStation/" + VERSION})
+            h = hashlib.sha256()
             with urllib.request.urlopen(req, timeout=120) as r, open(tmp_csv, "wb") as f:
-                shutil.copyfileobj(r, f, 1 << 16)
+                while True:
+                    chunk = r.read(1 << 16)
+                    if not chunk: break
+                    f.write(chunk); h.update(chunk)
+            hfile = self.path + ".sha256"
+            try: same = os.path.isfile(self.path) and open(hfile).read().strip() == h.hexdigest()
+            except OSError: same = False
+            if same:                              # la lista no ha cambiado: no reescribir la SD
+                os.utime(self.path, None); self.status = "lista (sin cambios)"
+                return True, "sin cambios"
             if os.path.exists(tmp_db): os.remove(tmp_db)
             db = sqlite3.connect(tmp_db)
             db.execute("CREATE TABLE users (id INTEGER PRIMARY KEY, callsign TEXT, first TEXT, last TEXT,"
@@ -230,6 +240,7 @@ class RadioID:
             db.commit(); db.close()
             if n < 1000: raise ValueError(f"solo {n} registros, no parece una lista de DMR ID")
             os.replace(tmp_db, self.path)
+            with open(hfile, "w") as f: f.write(h.hexdigest())
             self.open(); self.status = "lista"
             self.refresh_known()
             S.emit("config", text=f"Base de datos DMR ID actualizada ({n} indicativos)")
@@ -396,6 +407,7 @@ class LastHeard:
         self.cfg = cfg; self.lock = threading.Lock(); self.last_prune = 0
         os.makedirs(os.path.dirname(path), exist_ok=True)
         self.db = sqlite3.connect(path, check_same_thread=False)
+        self.db.execute("PRAGMA journal_mode=WAL"); self.db.execute("PRAGMA synchronous=NORMAL")
         self.db.execute("CREATE TABLE IF NOT EXISTS calls (id INTEGER PRIMARY KEY AUTOINCREMENT, start REAL, dur REAL,"
                         " issi TEXT, callsign TEXT, name TEXT, city TEXT, region TEXT, country TEXT, cc TEXT,"
                         " gssi TEXT, ts INTEGER, source TEXT)")
@@ -565,6 +577,143 @@ class Health:
             time.sleep(5)
 
 HL = None
+
+# ------------------------------------------------- tarjeta SD y watchdog
+JOURNALD_CONF = "/etc/systemd/journald.conf.d/eastation.conf"
+JOURNALD_TXT = """# EA Station: límite de los logs para cuidar la tarjeta SD
+[Journal]
+SystemMaxUse=50M
+SystemMaxFileSize=10M
+MaxRetentionSec=2week
+SyncIntervalSec=15m
+"""
+WATCHDOG_CONF = "/etc/systemd/system.conf.d/eastation-watchdog.conf"
+WATCHDOG_TXT = """# EA Station: si la Raspberry se cuelga, el watchdog del chip la reinicia
+[Manager]
+RuntimeWatchdogSec=15
+RebootWatchdogSec=2min
+"""
+LOG2RAM_URL = "https://codeload.github.com/azlux/log2ram/tar.gz/a6bc20ad038ec8b3341fca6b653c5094ee3f8524"
+
+def _run(cmd, timeout=60):
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        return r.returncode == 0, (r.stdout + r.stderr).strip()
+    except Exception as e: return False, str(e)
+
+def _du(path):
+    tot = 0
+    for root, _, files in os.walk(path):
+        for f in files:
+            try: tot += os.lstat(os.path.join(root, f)).st_size
+            except OSError: pass
+    return tot
+
+class SysCare:
+    """Estado y ajustes de la tarjeta SD (límite de logs, log2ram) y del watchdog."""
+    def __init__(self):
+        self.cache = None; self.cache_t = 0; self.busy = ""; self.msg = ""
+
+    def sd_dev(self):
+        try:
+            for line in open("/proc/mounts"):
+                p = line.split()
+                if p[1] == "/" and p[0].startswith("/dev/"):
+                    dev = os.path.basename(p[0])
+                    return re.sub(r"p?\d+$", "", dev) if dev.startswith(("mmcblk", "nvme")) else re.sub(r"\d+$", "", dev)
+        except OSError: pass
+        return None
+
+    def status(self, fresh=False):
+        if not fresh and self.cache and time.time() - self.cache_t < 30:
+            return dict(self.cache, busy=self.busy, msg=self.msg)
+        st = {}
+        try: mounts = open("/proc/mounts").read().splitlines()
+        except OSError: mounts = []
+        st["log2ram_installed"] = os.path.exists("/usr/local/bin/log2ram") or os.path.exists("/usr/sbin/log2ram")
+        st["log2ram_active"] = any(l.split()[1:2] == ["/var/log"] and "log2ram" in l for l in mounts)
+        st["journald_limits"] = os.path.exists(JOURNALD_CONF)
+        st["journal_bytes"] = _du("/var/log/journal") + _du("/run/log/journal")
+        st["varlog_bytes"] = _du("/var/log")
+        dev = self.sd_dev(); st["dev"] = dev
+        try:
+            with open(f"/sys/block/{dev}/stat") as f: sectors = int(f.read().split()[6])
+            with open("/proc/uptime") as f: up = float(f.read().split()[0])
+            st["written_mb"] = round(sectors * 512 / 1e6, 1)
+            st["written_mb_day"] = round(st["written_mb"] / max(up / 86400, 1 / 24), 1)
+            st["uptime_h"] = round(up / 3600, 1)
+        except Exception: st["written_mb"] = None
+        st["watchdog_dev"] = os.path.exists("/dev/watchdog")
+        st["watchdog_conf"] = os.path.exists(WATCHDOG_CONF)
+        ok, out = _run(["systemctl", "show", "-p", "RuntimeWatchdogUSec", "--value"], 10)
+        st["watchdog_runtime"] = out if ok else ""
+        st["watchdog_active"] = bool(ok and out and out not in ("0", "infinity"))
+        self.cache, self.cache_t = st, time.time()
+        return dict(st, busy=self.busy, msg=self.msg)
+
+    def journald(self):
+        os.makedirs(os.path.dirname(JOURNALD_CONF), exist_ok=True)
+        with open(JOURNALD_CONF, "w") as f: f.write(JOURNALD_TXT)
+        ok, out = _run(["systemctl", "restart", "systemd-journald"])
+        _run(["journalctl", "--vacuum-size=50M"], 120)
+        return ok, "Límite de logs aplicado (50 MB, 2 semanas)" if ok else out
+
+    def watchdog(self, on, force=False):
+        if on:
+            if not force and not os.path.exists("/dev/watchdog"): return False, "esta Raspberry no tiene /dev/watchdog"
+            os.makedirs(os.path.dirname(WATCHDOG_CONF), exist_ok=True)
+            with open(WATCHDOG_CONF, "w") as f: f.write(WATCHDOG_TXT)
+        else:
+            try: os.remove(WATCHDOG_CONF)
+            except OSError: pass
+        ok, out = _run(["systemctl", "daemon-reexec"])
+        return ok, ("Watchdog activado: si se cuelga, se reinicia sola a los 15 s" if on else "Watchdog desactivado") if ok else out
+
+    def log2ram(self):
+        """Descarga e instala log2ram (versión fijada). Se activa al reiniciar."""
+        import tarfile, io, urllib.request
+        tmp = "/tmp/eastation-log2ram"
+        try:
+            if self.status(True)["log2ram_installed"]: return True, "log2ram ya está instalado"
+            shutil.rmtree(tmp, ignore_errors=True); os.makedirs(tmp)
+            req = urllib.request.Request(LOG2RAM_URL, headers={"User-Agent": "EAStation/" + VERSION})
+            with urllib.request.urlopen(req, timeout=60) as r: data = r.read()
+            with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tf:
+                try: tf.extractall(tmp, filter="data")
+                except TypeError: tf.extractall(tmp)
+            src = next(os.path.join(tmp, d) for d in os.listdir(tmp) if os.path.isfile(os.path.join(tmp, d, "install.sh")))
+            r = subprocess.run(["bash", "install.sh"], cwd=src, capture_output=True, text=True, timeout=120)
+            ok, out = r.returncode == 0, (r.stdout + r.stderr).strip()
+            if not ok: return False, "log2ram: " + out[-200:]
+            return True, "log2ram instalado: reinicia la Raspberry para activarlo"
+        except Exception as e: return False, "log2ram: " + str(e)[:160]
+        finally: shutil.rmtree(tmp, ignore_errors=True)
+
+    def run(self, act):
+        """Ejecuta una acción en segundo plano y deja el resultado en msg."""
+        if self.busy: return False, "ya hay una acción en marcha"
+        fn = {"journald": self.journald, "log2ram": self.log2ram,
+              "watchdog_on": lambda: self.watchdog(True), "watchdog_off": lambda: self.watchdog(False)}.get(act)
+        if not fn: return False, "acción desconocida"
+        def job():
+            self.busy = act
+            try: ok, msg = fn()
+            except Exception as e: ok, msg = False, str(e)[:160]
+            self.busy = ""; self.msg = msg; self.cache = None
+            S.emit("config", text=msg)
+        threading.Thread(target=job, daemon=True).start()
+        return True, "en marcha"
+
+CARE = SysCare()
+
+def setup_system(log2ram=True):
+    """Para el instalador: límite de logs, watchdog y log2ram (sin preguntar)."""
+    c = SysCare()
+    for name, fn in (("logs", c.journald), ("watchdog", lambda: c.watchdog(True, force=True)),
+                     ("log2ram", c.log2ram if log2ram else lambda: (True, "omitido"))):
+        try: ok, msg = fn()
+        except Exception as e: ok, msg = False, str(e)
+        print(f"{name}: {'ok' if ok else 'ERROR'} - {msg}")
 
 DEFAULT_CFG = {
     "station": {"name": "EA Station", "callsign": "N0CALL", "location": "",
@@ -1498,6 +1647,7 @@ class Handler(BaseHTTPRequestHandler):
             snap["link"] = S.link; snap["brew"] = S.brew
             snap["radioid"] = RID.info() if RID else None
             snap["health"] = HL.info() if HL else None
+            snap["care"] = CARE.status()
             snap["update"] = {"available": UPD.info()["available"]} if UPD else None
             snap["rf"] = {k: v for k, v in S.rf.items() if k != "tx_visual"}
             return self._send(200, snap)
@@ -1669,6 +1819,10 @@ class Handler(BaseHTTPRequestHandler):
                 subprocess.Popen(["systemctl", "--no-block", "restart", "eastation.service"])
             return self._send(200 if ok else 500, {"ok": ok, "msg": "Importado y BTS reiniciada" if ok else msg,
                                                    "panel_restart": "patterns.json" in files})
+        if p.startswith("/api/care/"):
+            if self.demo: return self._send(200, {"ok": True, "msg": "demo: no se aplica"})
+            ok, msg = CARE.run(p.rsplit("/", 1)[-1])
+            return self._send(200 if ok else 400, {"ok": ok, "msg": msg, "error": None if ok else msg})
         if p == "/api/health/settings":
             try: w, c = float(body.get("temp_warn")), float(body.get("temp_crit"))
             except Exception: return self._send(400, {"ok": False, "error": "valores no válidos"})
@@ -1742,7 +1896,11 @@ def main():
     ap.add_argument("--port", type=int, default=80)
     ap.add_argument("--demo", action="store_true")
     ap.add_argument("--data", default="/var/lib/eastation", help="datos (base de datos DMR ID)")
+    ap.add_argument("--setup-sistema", action="store_true",
+                    help="instalador: límite de logs, watchdog y log2ram, y salir")
+    ap.add_argument("--sin-log2ram", action="store_true")
     a = ap.parse_args()
+    if a.setup_sistema: return setup_system(log2ram=not a.sin_log2ram)
     cfg = Config(a.etc)
     Handler.cfg, Handler.web, Handler.demo = cfg, a.web, a.demo
     load_users(os.path.join(a.etc, "users.csv"))

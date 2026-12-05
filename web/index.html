@@ -624,6 +624,18 @@ header.top{border-bottom-color:var(--edge)}
       </div>
     </div>
   </div>
+  <div class="grid g2" style="margin-top:14px">
+    <div class="card"><h3>Tarjeta SD <span class="r hint" id="sdDev"></span></h3>
+      <div class="hlst" id="sdSt"></div>
+      <div class="hint" style="margin-top:10px">El límite deja los logs en 50 MB y 2 semanas. Con log2ram los logs se escriben en RAM y se pasan a la SD una vez al día, así la tarjeta dura mucho más.</div>
+      <div class="btns"><button class="btn" id="sdJd">Limitar los logs</button><button class="btn p" id="sdL2r">Instalar log2ram</button></div>
+    </div>
+    <div class="card"><h3>Watchdog</h3>
+      <div class="hlst" id="wdSt"></div>
+      <div class="hint" style="margin-top:10px">El chip de la Raspberry vigila el sistema: si se cuelga y deja de responder 15 segundos, la reinicia sola. No afecta al funcionamiento normal.</div>
+      <div class="btns"><button class="btn p" id="wdOn">Activar watchdog</button><button class="btn d" id="wdOff" hidden>Desactivar</button></div>
+    </div>
+  </div>
   <div class="card" style="margin-top:14px"><h3>Copia de seguridad</h3>
     <div class="grid g2">
       <div>
@@ -802,7 +814,26 @@ function hlRender(){const h=ST.health,ch=$('#hlChip');
   sv.innerHTML=ln(h.temp_warn,'var(--warn)')+ln(h.temp_crit,'var(--bad)')+(T.length>1?`<polyline points="${pts}" fill="none" stroke="var(--acc)" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round"/>`:`<text x="4" y="${H/2}" fill="var(--dim)" font-size="11">Recogiendo datos…</text>`)}
 $('#hlChip').onclick=()=>go('sys');
 $('#hlSave').onclick=()=>post('api/health/settings',{temp_warn:+$('#hlW').value,temp_crit:+$('#hlC').value});
-function sys(){const s=ST.system||{};hlRender();
+const MB=b=>b==null?'—':b<1e6?Math.round(b/1e3)+' kB':(b/1e6).toFixed(1)+' MB';
+function careRender(){const c=ST.care;if(!c)return;const y=(b,t,f,cl)=>`<span class="${b?'ok':cl||'warn'}">${b?t:f}</span>`;
+  $('#sdDev').textContent=c.dev?'/dev/'+c.dev:'';
+  $('#sdSt').innerHTML=[['Límite de logs',y(c.journald_limits,'Activado','Sin límite')],
+    ['log2ram',c.log2ram_active?'<span class="ok">Activo (logs en RAM)</span>':c.log2ram_installed?'<span class="warn">Instalado: reinicia la Raspberry</span>':'<span class="warn">No instalado</span>'],
+    ['Logs del sistema',MB(c.journal_bytes)+' · /var/log '+MB(c.varlog_bytes)],
+    ['Escrito en la SD',c.written_mb!=null?`${c.written_mb} MB desde el arranque (≈ ${c.written_mb_day} MB/día)`:'—']]
+    .map(([k,v])=>`<span class="k">${k}</span><span>${v}</span>`).join('');
+  $('#wdSt').innerHTML=[['Estado',c.watchdog_active?`<span class="ok">Activo (${esc(c.watchdog_runtime)})</span>`:c.watchdog_conf?'<span class="warn">Configurado, pendiente de aplicar</span>':'<span class="warn">Desactivado</span>'],
+    ['Chip watchdog',c.watchdog_dev?'<span class="ok">/dev/watchdog disponible</span>':'<span class="crit">No encontrado</span>']]
+    .map(([k,v])=>`<span class="k">${k}</span><span>${v}</span>`).join('')+(c.busy?`<span class="k">En marcha</span><span>${esc(c.busy)}…</span>`:'')+(c.msg?`<span class="k">Último</span><span class="hint">${esc(c.msg)}</span>`:'');
+  $('#sdJd').hidden=c.journald_limits;$('#sdL2r').hidden=c.log2ram_installed;
+  $('#wdOn').hidden=c.watchdog_active||c.watchdog_conf;$('#wdOff').hidden=!(c.watchdog_active||c.watchdog_conf);
+  $$('#sdJd,#sdL2r,#wdOn,#wdOff').forEach(b=>b.disabled=!!c.busy)}
+const careAct=async a=>{if(await post('api/care/'+a,{}))setTimeout(fetchState,3000)};
+$('#sdJd').onclick=()=>careAct('journald');
+$('#sdL2r').onclick=()=>{if(confirmBox('Se descargará e instalará log2ram. Después hay que reiniciar la Raspberry. ¿Seguir?'))careAct('log2ram')};
+$('#wdOn').onclick=()=>careAct('watchdog_on');
+$('#wdOff').onclick=()=>{if(confirmBox('¿Desactivar el watchdog?'))careAct('watchdog_off')};
+function sys(){const s=ST.system||{};hlRender();careRender();
   $('#updDot').hidden=!(ST.update&&ST.update.available);
   const r=ST.radioid;if(r){$('#ridSt').textContent=(r.enabled?'':'desactivada · ')+(r.count?r.count.toLocaleString('es-ES')+' indicativos · ':'')+r.status+(r.updated?' · '+new Date(r.updated*1000).toLocaleString('es-ES'):'');
     if(!sys._rid){sys._rid=1;$('#ridUrl').value=r.url||'';$('#ridH').value=r.refresh_hours||24;$('#ridEn').checked=!!r.enabled}}
@@ -1210,7 +1241,7 @@ function startDemo(){if(DEMO)return;DEMO=true;
       {id:'core-lan',name:'Core en casa (LAN)',core_host:'10.0.0.50',core_port:9000,core_tls:false,mcc:901,mnc:1,core_user:'1000001',core_pass:'••••',talkgroups:[214,91],timers:{reconnect_delay_secs:5,backhaul_hysteresis_secs:0}},
       {id:'pruebas',name:'Servidor de pruebas',core_host:'tetra.ejemplo.net',core_port:9000,core_tls:true,mcc:901,mnc:2,core_user:'1000001',core_pass:'',talkgroups:[91,214]}]};
   ST={engine:'demo',demo:true,nextion:'conectada en /dev/serial0',terminals:[],timeslots:{1:{use:'MCCH'},2:null,3:null,4:null},events:[],activity:Array.from({length:60},()=>Math.random()<.4?Math.floor(Math.random()*4):0),
-    health:{supported:true,level:'ok',uv_now:false,uv_boot:true,thr_now:[],thr_boot:['tensión baja'],uv_count:1,uv_last:now()-5400,temp:52.4,temp_max:58.1,volt:1.2875,temp_level:'ok',raw:'0x50000',temp_warn:70,temp_crit:80,temps:Array.from({length:120},(_,i)=>+(50+6*Math.sin(i/15)+Math.random()).toFixed(1))},radioid:{enabled:true,url:'https://radioid.net/static/user.csv',refresh_hours:24,count:287412,updated:now()-7200,status:'lista'},uptime:now()-3600*5.3,calls_today:37,sds_today:6,config:CFG,system:{model:'Raspberry Pi 3 Model B Plus Rev 1.3',hostname:'eastation',ip:['10.0.0.20','10.0.0.21'],version:'0.3.0',cpu_pct:23,mem_pct:41,disk_pct:18,temp_c:52.4}};
+    care:{log2ram_installed:true,log2ram_active:true,journald_limits:true,journal_bytes:31e6,varlog_bytes:36e6,dev:'mmcblk0',written_mb:84.2,written_mb_day:96.3,uptime_h:21,watchdog_dev:true,watchdog_conf:true,watchdog_runtime:'15s',watchdog_active:true,busy:'',msg:''},health:{supported:true,level:'ok',uv_now:false,uv_boot:true,thr_now:[],thr_boot:['tensión baja'],uv_count:1,uv_last:now()-5400,temp:52.4,temp_max:58.1,volt:1.2875,temp_level:'ok',raw:'0x50000',temp_warn:70,temp_crit:80,temps:Array.from({length:120},(_,i)=>+(50+6*Math.sin(i/15)+Math.random()).toFixed(1))},radioid:{enabled:true,url:'https://radioid.net/static/user.csv',refresh_hours:24,count:287412,updated:now()-7200,status:'lista'},uptime:now()-3600*5.3,calls_today:37,sds_today:6,config:CFG,system:{model:'Raspberry Pi 3 Model B Plus Rev 1.3',hostname:'eastation',ip:['10.0.0.20','10.0.0.21'],version:'0.3.0',cpu_pct:23,mem_pct:41,disk_pct:18,temp_c:52.4}};
   const ev=(k,o)=>{const e={t:now(),kind:k,...o};ST.events.unshift(e);ST.events.length=Math.min(ST.events.length,300);
     demoLog.push(new Date().toISOString()+' INFO tetra_entities '+k+' '+JSON.stringify(o));if(demoLog.length>300)demoLog.shift()};
   const reg=u=>{let t=ST.terminals.find(x=>x.issi===u[0]);if(!t){t=I(u);ST.terminals.push(t)}
