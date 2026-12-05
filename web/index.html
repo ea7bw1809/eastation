@@ -642,6 +642,15 @@ span.ok,b.ok{color:var(--ok)}span.warn{color:var(--warn)}b.crit,span.crit{color:
       <table style="margin-top:8px"><thead><tr><th>Código de estado</th><th>Acción</th><th></th></tr></thead><tbody id="svUsCmds"></tbody></table>
       <div class="btns"><button class="btn" id="svUsAdd">Añadir orden</button><button class="btn p" data-svsave="ustatus">Guardar</button></div>
     </div>
+    <div class="card"><h3>Órdenes por SDS desde el walkie</h3>
+      <div class="hint">Un walkie autorizado manda un <b>SDS de texto</b> al ISSI <b>9999</b> y la BTS responde con otro SDS:</div>
+      <div class="hlst" style="margin:8px 0"><span class="k mono">PERFILES</span><span>lista numerada de perfiles (marca el activo)</span>
+        <span class="k mono">PERFIL 2</span><span>cambia al perfil 2 (o <span class="mono">PERFIL nombre</span>); avisa al conectar</span>
+        <span class="k mono">ESTADO</span><span>perfil, Brew, temperatura, IP y terminales</span><span class="k mono">AYUDA</span><span>lista de órdenes</span></div>
+      <div class="hint">Guárdalos en el walkie como mensajes predefinidos. Al cambiar de perfil la BTS se reconecta y el walkie tarda unos segundos en volver.</div>
+      <div class="fields" id="svCmd"></div>
+      <div class="btns"><button class="btn p" data-svsave="sdscmd">Guardar</button></div>
+    </div>
     <div class="card"><h3>Meteo: METAR</h3>
       <div class="hint">Desde el walkie se manda un SDS con el código ICAO de un aeropuerto (p. ej. <span class="mono">LEBA</span> o <span class="mono">METAR LEBA</span>) al ISSI del servicio y responde con el parte. También puede enviar uno de forma periódica a un TG.</div>
       <div class="fields" id="svWx"></div>
@@ -1402,6 +1411,7 @@ $('#wzSkip').onclick=async()=>{$('#wiz').classList.remove('on');if(AUTH)await fe
 
 /* ---------- servicios ---------- */
 const SV_DEF={
+ sdscmd:['#svCmd',[['enabled','Activado','bool'],['authorized_issis','ISSI autorizados','text','Separados por comas. Las órdenes de otros se ignoran y quedan en el registro.']]],
  ustatus:['#svUs',[['enabled','Activado','bool'],['authorized_issis','ISSI autorizados','text','Separados por comas. Solo estos walkies pueden mandar órdenes.']]],
  wx:['#svWx',[['enabled','Activado','bool'],['service_issi','ISSI del servicio','num','Al que se mandan las peticiones (por defecto 9998).',1,16777215],
    ['periodic_enabled','Envío periódico','bool'],['periodic_icao','Aeropuerto (ICAO)','text','4 letras, p. ej. LEBA (Córdoba), LEZL (Sevilla).'],
