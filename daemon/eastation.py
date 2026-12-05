@@ -17,7 +17,7 @@ import threading, time, collections
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
 
-VERSION = "0.10.1"
+VERSION = "0.11.0"
 ETC = "/etc/eastation"
 MASK = "••••"
 PROFILE_NET_KEYS = ("mcc", "mnc", "core_host", "core_port", "core_tls", "core_user", "core_pass")
@@ -267,6 +267,124 @@ class RadioID:
 
 RID = None
 
+# ------------------------------------------------------------- actualizar
+def vtuple(v):
+    return tuple(int(x) for x in re.findall(r"\d+", str(v or ""))[:3]) or (0,)
+
+class Updater:
+    """Busca e instala versiones nuevas de EA Station desde GitHub (solo daemon y panel web;
+    el motor radio y la configuración no se tocan). Guarda una copia para volver atrás."""
+    def __init__(self, cfg, root, web):
+        self.cfg = cfg; self.root = root; self.web = web
+        self.backup = os.path.join(os.path.dirname(root.rstrip("/")) or "/", "eastation-anterior")
+        self.state = {"checked": None, "remote_version": None, "remote_sha": None, "commits": [],
+                      "status": "", "busy": False}
+        self.kick = threading.Event()
+
+    @property
+    def c(self): return self.cfg.data["update"]
+
+    def local_sha(self):
+        try:
+            with open(os.path.join(self.root, ".commit")) as f: return f.read().strip()
+        except OSError: return ""
+
+    def _get(self, url, timeout=30):
+        import urllib.request
+        req = urllib.request.Request(url, headers={"User-Agent": "EAStation/" + VERSION,
+                                                   "Accept": "application/vnd.github+json"})
+        with urllib.request.urlopen(req, timeout=timeout) as r: return r.read()
+
+    def info(self):
+        st = dict(self.state); sha = self.local_sha()
+        st.update(version=VERSION, local_sha=sha[:7], repo=self.c["repo"], branch=self.c["branch"],
+                  auto_check=bool(self.c.get("auto_check")), can_rollback=os.path.isdir(self.backup))
+        rv = st["remote_version"]
+        st["available"] = bool(rv) and (vtuple(rv) > vtuple(VERSION) or
+                                        (vtuple(rv) == vtuple(VERSION) and bool(sha) and
+                                         bool(st["remote_sha"]) and st["remote_sha"] != sha))
+        if st["remote_sha"]: st["remote_sha"] = st["remote_sha"][:7]
+        return st
+
+    def check(self):
+        repo, br = self.c["repo"], self.c["branch"]
+        if not re.match(r"^[\w.-]+/[\w.-]+$", repo) or not re.match(r"^[\w./-]+$", br):
+            self.state["status"] = "repositorio o rama no válidos"; return False
+        try:
+            commits = json.loads(self._get(f"https://api.github.com/repos/{repo}/commits?sha={br}&per_page=8"))
+            sha = commits[0]["sha"]
+            src = self._get(f"https://raw.githubusercontent.com/{repo}/{sha}/daemon/eastation.py").decode("utf-8", "replace")
+            m = re.search(r'^VERSION\s*=\s*"([^"]+)"', src, re.M)
+            self.state.update(remote_sha=sha, remote_version=m.group(1) if m else None, checked=time.time(),
+                              commits=[{"sha": c["sha"][:7], "msg": c["commit"]["message"].split("\n")[0][:120],
+                                        "date": c["commit"]["committer"]["date"]} for c in commits],
+                              status="comprobado")
+            return True
+        except Exception as e:
+            self.state.update(status="error al comprobar: " + str(e)[:140], checked=time.time()); return False
+
+    def install(self, rollback=False):
+        import tarfile, io, py_compile
+        if self.state["busy"]: return False, "ya hay una actualización en marcha"
+        self.state["busy"] = True
+        tmp = "/tmp/eastation-update"
+        try:
+            shutil.rmtree(tmp, ignore_errors=True); os.makedirs(tmp)
+            if rollback:
+                if not os.path.isdir(self.backup): return False, "no hay copia anterior"
+                src = self.backup; label = "versión anterior"
+            else:
+                if not self.state["remote_sha"] and not self.check(): return False, self.state["status"]
+                sha = self.state["remote_sha"]
+                self.state["status"] = "descargando…"
+                data = self._get(f"https://codeload.github.com/{self.c['repo']}/tar.gz/{sha}", timeout=120)
+                with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tf:
+                    for m in tf.getmembers():          # solo daemon/ y web/, sin rutas raras ni enlaces
+                        parts = m.name.split("/", 1)
+                        if len(parts) < 2 or not parts[1].startswith(("daemon/", "web/")): continue
+                        if ".." in parts[1].split("/") or not (m.isfile() or m.isdir()): continue
+                        m.name = parts[1]
+                        try: tf.extract(m, tmp, filter="data")
+                        except TypeError: tf.extract(m, tmp)
+                src = tmp; label = self.state["remote_version"] or sha[:7]
+                with open(os.path.join(tmp, ".commit"), "w") as f: f.write(sha)
+            new_py = os.path.join(src, "daemon", "eastation.py")
+            if not os.path.isfile(new_py) or not os.path.isdir(os.path.join(src, "web")):
+                return False, "la descarga no trae daemon/ y web/"
+            py_compile.compile(new_py, cfile=os.path.join(tmp, "check.pyc"), doraise=True)
+            if not rollback:                            # copia de lo instalado para poder volver
+                shutil.rmtree(self.backup, ignore_errors=True)
+                os.makedirs(self.backup)
+                shutil.copytree(os.path.join(self.root, "daemon"), os.path.join(self.backup, "daemon"))
+                shutil.copytree(self.web, os.path.join(self.backup, "web"))
+                if os.path.isfile(os.path.join(self.root, ".commit")):
+                    shutil.copy2(os.path.join(self.root, ".commit"), self.backup)
+            shutil.copy2(new_py, os.path.join(self.root, "daemon", "eastation.py"))
+            os.chmod(os.path.join(self.root, "daemon", "eastation.py"), 0o755)
+            shutil.copytree(os.path.join(src, "web"), self.web, dirs_exist_ok=True)
+            c = os.path.join(src, ".commit")
+            if os.path.isfile(c): shutil.copy2(c, os.path.join(self.root, ".commit"))
+            elif rollback:
+                try: os.remove(os.path.join(self.root, ".commit"))
+                except OSError: pass
+            S.emit("config", text=f"EA Station actualizado a {label}; reiniciando el panel")
+            subprocess.Popen(["systemctl", "--no-block", "restart", "eastation.service"])
+            return True, f"Instalado {label}. El panel se reinicia en unos segundos"
+        except Exception as e:
+            self.state["status"] = "error: " + str(e)[:160]; return False, self.state["status"]
+        finally:
+            self.state["busy"] = False
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def loop(self):
+        time.sleep(90)
+        while True:
+            if self.c.get("auto_check") or self.kick.is_set():
+                self.kick.clear(); self.check()
+            self.kick.wait(timeout=12 * 3600)
+
+UPD = None
+
 DEFAULT_CFG = {
     "station": {"name": "EA Station", "callsign": "N0CALL", "location": "",
                 "lat": 0.0, "lon": 0.0},
@@ -304,6 +422,8 @@ DEFAULT_CFG = {
     "talkgroups": [9, 214, 91],
     # Base de datos de DMR ID: indicativo, nombre, ciudad y país de quien habla
     "radioid": {"enabled": True, "url": "https://radioid.net/static/user.csv", "refresh_hours": 24},
+    # Actualizaciones del panel desde GitHub
+    "update": {"repo": "ea7bw1809/eastation", "branch": "main", "auto_check": True},
     # Perfiles de conexión a distintos servidores Brew. Uno está activo.
     "profiles": [],
     "active_profile": "",
@@ -1127,12 +1247,14 @@ class Handler(BaseHTTPRequestHandler):
             snap["nextion"] = NX.status if NX else "apagada"
             snap["link"] = S.link; snap["brew"] = S.brew
             snap["radioid"] = RID.info() if RID else None
+            snap["update"] = {"available": UPD.info()["available"]} if UPD else None
             snap["rf"] = {k: v for k, v in S.rf.items() if k != "tx_visual"}
             return self._send(200, snap)
         if p == "/api/log":
             n = int(parse_qs(u.query).get("n", ["200"])[0])
             return self._send(200, {"lines": list(S.rawlog)[-n:]})
         if p == "/api/events": return self._sse()
+        if p == "/api/update": return self._send(200, UPD.info())
         if p == "/api/engine-config":
             if not self._auth(): return
             txt = build_engine_toml(self.cfg)
@@ -1252,6 +1374,30 @@ class Handler(BaseHTTPRequestHandler):
                 if self.demo: return self._send(200, {"ok": True, "msg": "demo: no se descarga"})
                 RID.kick.set(); return self._send(200, {"ok": True, "msg": "Actualizando en segundo plano"})
             return self._send(200, {"ok": True})
+        if p.startswith("/api/update/"):
+            act = p.rsplit("/", 1)[-1]
+            if act == "settings":
+                u = dict(self.cfg.data["update"])
+                if "repo" in body:
+                    if not re.match(r"^[\w.-]+/[\w.-]+$", str(body["repo"]).strip()):
+                        return self._send(400, {"ok": False, "error": "repositorio: usuario/proyecto"})
+                    u["repo"] = str(body["repo"]).strip()
+                if "branch" in body:
+                    if not re.match(r"^[\w./-]+$", str(body["branch"]).strip()):
+                        return self._send(400, {"ok": False, "error": "rama no válida"})
+                    u["branch"] = str(body["branch"]).strip()
+                if "auto_check" in body: u["auto_check"] = bool(body["auto_check"])
+                self.cfg.data["update"] = u
+                if not self.demo: self.cfg.save()
+                UPD.state.update(remote_sha=None, remote_version=None, commits=[])
+                return self._send(200, {"ok": True})
+            if act == "check":
+                ok = UPD.check(); return self._send(200 if ok else 502, {"ok": ok, "msg": UPD.state["status"], **UPD.info()})
+            if act in ("install", "rollback"):
+                if self.demo: return self._send(200, {"ok": True, "msg": "demo: no se instala"})
+                ok, msg = UPD.install(rollback=(act == "rollback"))
+                return self._send(200 if ok else 500, {"ok": ok, "msg": msg})
+            return self._send(404, {"error": "acción"})
         if p == "/api/password":
             np = body.get("new", "")
             if len(np) < 6: return self._send(400, {"error": "mínimo 6 caracteres"})
@@ -1289,9 +1435,11 @@ def main():
     cfg = Config(a.etc)
     Handler.cfg, Handler.web, Handler.demo = cfg, a.web, a.demo
     load_users(os.path.join(a.etc, "users.csv"))
-    global NX, RID
+    global NX, RID, UPD
     RID = RadioID(cfg, os.path.join(a.data, "radioid.sqlite"))
     if not a.demo: threading.Thread(target=RID.loop, daemon=True).start()
+    UPD = Updater(cfg, os.path.dirname(os.path.dirname(os.path.realpath(__file__))), os.path.realpath(a.web))
+    if not a.demo: threading.Thread(target=UPD.loop, daemon=True).start()
     NX = Nextion(cfg)
     threading.Thread(target=activity_ticker, daemon=True).start()
     if a.demo:

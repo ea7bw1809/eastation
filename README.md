@@ -34,6 +34,12 @@ Menú lateral en tres bloques: **Supervisión** (Inicio, Terminales, Actividad, 
 - **Pantalla**: pantalla Nextion por puerto serie (GPIO `/dev/serial0` o USB). Trae la plantilla para el diseño de EA8DLF (reposo, voz con historial y pantalla tras el PTT, SDS en varias líneas, emergencia). Los comandos de cada momento son editables con variables (`{callsign}`, `{gssi}`, `{pais}`, `{log1}`…), así sirve para cualquier `.tft`.
 - **Sistema**: recursos de la Pi, arrancar/parar/reiniciar la BTS, reiniciar la Pi, cambiar la clave del panel y la base de datos DMR ID.
 
+### Actualizar desde el panel
+En **Sistema → Actualizar** se ve la versión instalada, la que hay en GitHub y los últimos cambios. Con **Instalar** se descarga la nueva versión del repositorio y rama configurados, se comprueba que el programa es válido y se reinicia el panel.
+- Solo se actualizan el daemon y el panel web; el motor radio y `/etc/eastation` no se tocan.
+- Antes de instalar se guarda una copia en `/opt/eastation-anterior`; **Volver a la anterior** la restaura.
+- Comprueba sola cada 12 horas (desactivable) y marca el menú con un punto verde si hay versión nueva.
+
 ### Bandera, nombre y ciudad de quien habla
 Cuando alguien habla, se registra o manda un SDS, EA Station busca su ISSI (DMR ID) y muestra **bandera, indicativo, nombre, ciudad y país** en el panel (en el aire, timeslots, eventos y terminales) y en la Nextion (`{pais}`, `{region}`, `{city}`).
 - La lista se descarga una vez al día (por defecto de RadioID) y se guarda en `/var/lib/eastation/radioid.sqlite`. Las búsquedas son locales: no se consulta internet en cada llamada.
@@ -82,7 +88,7 @@ python3 daemon/eastation.py --demo --port 8080 --web web --etc /tmp/ea
 | `/var/lib/eastation/radioid.sqlite` | base de datos DMR ID descargada |
 
 ## API
-`GET /api/state`, `/api/events` (SSE), `/api/log`, `/api/engine-config` (con autenticación). Con autenticación Basic: `POST /api/config`, `/api/profiles/{save|activate|delete}`, `/api/service/{start|stop|restart}`, `/api/password`, `/api/reboot`, `/api/radioid` (`{enabled, url, refresh_hours, update}`).
+`GET /api/state`, `/api/events` (SSE), `/api/log`, `/api/engine-config` (con autenticación). Con autenticación Basic: `POST /api/config`, `/api/profiles/{save|activate|delete}`, `/api/service/{start|stop|restart}`, `/api/password`, `/api/reboot`, `/api/radioid` (`{enabled, url, refresh_hours, update}`), `/api/update/{check|install|rollback|settings}`; `GET /api/update` sin autenticación.
 
 ## Licencias
 EA Station. Bost FlowStation / FlowStation / tetra-bluestation: Apache 2.0; respeta sus avisos de licencia si distribuyes la imagen. Banderas de flag-icons (MIT, `web/flags/LICENSE-flag-icons.txt`). Los nombres de las claves de configuración siguen el `example_config/config.toml` de Bost FlowStation.
