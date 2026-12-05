@@ -76,6 +76,15 @@ En **Sistema** (y automático con el instalador):
 ### Wi-Fi
 Pestaña **Wi-Fi** (con NetworkManager, el de Raspberry Pi OS): conexión actual y señal, IP de Wi-Fi y cable, **buscar redes**, **conectar** (también a redes ocultas), redes guardadas y **olvidar**. Si la conexión a la red nueva falla, vuelve sola a la anterior. Si la Wi-Fi está apagada, la activa con el país ES.
 
+### Idiomas
+El panel está en **español, inglés, portugués y alemán**. Se elige arriba a la derecha (se guarda en el navegador; la primera vez usa el idioma del navegador). Las traducciones están en `web/i18n.js`: el texto original del panel es español y se traduce al vuelo; lo que no esté en el diccionario se queda en español.
+
+### Asistente, servicios y varias celdas
+- **Asistente de puesta en marcha** al primer arranque: obliga a cambiar la contraseña de fábrica y configura estación, SDR (con búsqueda), frecuencias y Brew. Se puede reabrir desde Sistema.
+- **Servicios**: control remoto U-STATUS, METAR, APRS WX, DAPNET, GeoAlarm y SIP (Asterisk), todos apagados de inicio.
+- **Varias celdas / varios SDR** (Radio, experimental, apagado de inicio).
+- **DGNA** desde la ficha del terminal, **cambios en caliente** (el motor recarga el config sin reiniciar cuando puede), **Suspender BTS** y **Apagar Raspberry**, y redes Wi-Fi en la copia de seguridad.
+
 ### Actualizar desde el panel
 En **Sistema → Actualizar** se ve la versión instalada, la que hay en GitHub y los últimos cambios. Con **Instalar** se descarga la nueva versión del repositorio y rama configurados, se comprueba que el programa es válido y se reinicia el panel.
 - Solo se actualizan el daemon y el panel web; el motor radio y `/etc/eastation` no se tocan.
