@@ -17,7 +17,7 @@ import threading, time, collections
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
 
-VERSION = "0.14.0"
+VERSION = "0.15.0"
 ETC = "/etc/eastation"
 MASK = "••••"
 PROFILE_NET_KEYS = ("mcc", "mnc", "core_host", "core_port", "core_tls", "core_user", "core_pass")
@@ -864,6 +864,51 @@ class Config:
         d.pop("engine_dash", None)
         return d
 
+# ------------------------------------------------------ copia de seguridad
+BACKUP_FILES = ("users.csv", "patterns.json")
+# grupos que se pueden elegir al importar -> claves de la configuración
+BACKUP_PARTS = {
+    "station": ("station",),
+    "network": ("network", "profiles", "active_profile", "talkgroups", "brew_features"),
+    "rf": ("rf",),
+    "cell": ("cell", "timers", "advanced"),
+    "nextion": ("nextion",),
+    "extras": ("radioid", "update", "lastheard", "health"),
+    "web": ("web",),
+}
+
+def make_backup(cfg):
+    conf = json.loads(json.dumps(cfg.data)); conf.pop("engine_dash", None); conf.pop("engine", None)
+    files = {}
+    for fn in BACKUP_FILES:
+        try:
+            with open(os.path.join(cfg.etc, fn), encoding="utf-8") as f: files[fn] = f.read()
+        except OSError: pass
+    return {"eastation_backup": 1, "version": VERSION, "created": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+            "hostname": os.uname().nodename, "callsign": cfg.data["station"].get("callsign", ""),
+            "config": conf, "files": files}
+
+def restore_backup(cfg, b, parts, files):
+    """Devuelve (config nueva, ficheros a escribir) sin guardar nada; lanza ValueError si no vale."""
+    if not isinstance(b, dict) or b.get("eastation_backup") != 1 or not isinstance(b.get("config"), dict):
+        raise ValueError("no es una copia de EA Station")
+    new = json.loads(json.dumps(cfg.data)); src = b["config"]
+    for part in parts:
+        for k in BACKUP_PARTS.get(part, ()):
+            if k not in src: continue
+            new[k] = deep_merge(DEFAULT_CFG[k], src[k]) if isinstance(DEFAULT_CFG.get(k), dict) and isinstance(src[k], dict) else src[k]
+    if "network" in parts and new.get("profiles") and not any(p.get("id") == new.get("active_profile") for p in new["profiles"]):
+        new["active_profile"] = new["profiles"][0]["id"]
+    errs = validate(new)
+    if errs: raise ValueError("; ".join(errs))
+    out = {}
+    for fn in files:
+        if fn in BACKUP_FILES and isinstance((b.get("files") or {}).get(fn), str):
+            txt = b["files"][fn]
+            if fn.endswith(".json"): json.loads(txt)
+            out[fn] = txt
+    return new, out
+
 def _tv(v):
     """Valor Python -> TOML."""
     if isinstance(v, bool): return "true" if v else "false"
@@ -1440,6 +1485,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _body(self):
         n = int(self.headers.get("Content-Length", 0) or 0)
+        if n > 8 << 20: raise ValueError("demasiado grande")
         return json.loads(self.rfile.read(n) or b"{}") if n else {}
 
     def do_GET(self):
@@ -1469,6 +1515,16 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError: lim = 100
             return self._send(200, LH.query(lim, g("unique") in ("1", "true"), g("tg").strip(),
                                             g("q").strip()[:40], g("source")))
+        if p == "/api/backup":
+            if not self._auth(): return
+            b = make_backup(self.cfg)
+            body = json.dumps(b, ensure_ascii=False, indent=2).encode()
+            name = f'eastation-{b["callsign"] or b["hostname"]}-{time.strftime("%Y%m%d-%H%M")}.json'
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Disposition", f'attachment; filename="{re.sub(r"[^A-Za-z0-9._-]", "_", name)}"')
+            self.send_header("Content-Length", str(len(body))); self.send_header("Cache-Control", "no-store")
+            self.end_headers(); self.wfile.write(body); return
         if p == "/api/engine-config":
             if not self._auth(): return
             txt = build_engine_toml(self.cfg)
@@ -1588,6 +1644,31 @@ class Handler(BaseHTTPRequestHandler):
                 if self.demo: return self._send(200, {"ok": True, "msg": "demo: no se descarga"})
                 RID.kick.set(); return self._send(200, {"ok": True, "msg": "Actualizando en segundo plano"})
             return self._send(200, {"ok": True})
+        if p == "/api/restore":
+            try:
+                new, files = restore_backup(self.cfg, body.get("backup"), [x for x in body.get("parts", []) if x in BACKUP_PARTS],
+                                            body.get("files", []))
+            except ValueError as e: return self._send(400, {"ok": False, "error": str(e)})
+            except Exception as e: return self._send(400, {"ok": False, "error": "copia dañada: " + str(e)[:120]})
+            if self.demo: return self._send(200, {"ok": True, "msg": "demo: no se aplica"})
+            for fn, txt in files.items():
+                path = os.path.join(self.cfg.etc, fn)
+                if os.path.exists(path): shutil.copy2(path, path + ".bak")
+                with open(path + ".tmp", "w", encoding="utf-8") as f: f.write(txt)
+                os.replace(path + ".tmp", path)
+            if os.path.exists(self.cfg.path): shutil.copy2(self.cfg.path, self.cfg.path + ".antes-de-importar")
+            self.cfg.data = new; self.cfg.save()
+            if "users.csv" in files: S.users = {}; load_users(os.path.join(self.cfg.etc, "users.csv"))
+            if RID:
+                with RID.lock: RID.cache = {}
+            if NX: NX.reload()
+            ok, msg = render_engine_config(self.cfg)
+            if ok: ok, msg = systemctl("restart", self.cfg.data["engine"]["unit"])
+            S.emit("config", text="Configuración importada")
+            if "patterns.json" in files:        # los patrones se cargan al arrancar el panel
+                subprocess.Popen(["systemctl", "--no-block", "restart", "eastation.service"])
+            return self._send(200 if ok else 500, {"ok": ok, "msg": "Importado y BTS reiniciada" if ok else msg,
+                                                   "panel_restart": "patterns.json" in files})
         if p == "/api/health/settings":
             try: w, c = float(body.get("temp_warn")), float(body.get("temp_crit"))
             except Exception: return self._send(400, {"ok": False, "error": "valores no válidos"})
