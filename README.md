@@ -12,7 +12,7 @@ Menú lateral en tres bloques: **Supervisión** (Inicio, Terminales, Actividad, 
 
 ## Secciones
 - **Panel**: indicativo en el aire, 4 timeslots, KPIs, actividad, eventos y terminales.
-- **Terminales**: lista con señal, bandera, nombre y ubicación.
+- **Terminales**: todos los terminales vistos (se guardan y sobreviven a los reinicios), conectados o todos, con bandera, nombre, ubicación, señal, primera y última vez y número de registros. Al pulsar uno: su señal media, mejor y peor, pases y una gráfica de la señal de 24 h, 7 o 30 días (una medida por minuto como mucho, 30 días guardados). Se puede olvidar un terminal.
 - **Registro**: altas y bajas, SDS, avisos, emergencias y sistema (la voz está en Last Heard), más el log crudo del motor.
 - **Inicio**: en el aire, timeslots, actividad, últimos escuchados (del Last Heard) y terminales activos.
 - **Radio**:
@@ -120,7 +120,7 @@ python3 daemon/eastation.py --demo --port 8080 --web web --etc /tmp/ea
 | `/var/lib/eastation/radioid.sqlite` | base de datos DMR ID descargada |
 
 ## API
-`GET /api/state`, `/api/events` (SSE), `/api/log`, `/api/engine-config` (con autenticación). Con autenticación Basic: `POST /api/config`, `/api/profiles/{save|activate|delete}`, `/api/service/{start|stop|restart}`, `/api/password`, `/api/reboot`, `/api/radioid` (`{enabled, url, refresh_hours, update}`), `/api/update/{check|install|rollback|settings}`; `/api/lastheard/{settings|clear}`, `/api/health/settings`, `/api/care/{journald|log2ram|watchdog_on|watchdog_off}`, `GET /api/backup`, `POST /api/restore`; sin autenticación: `GET /api/update`, `GET /api/lastheard?limit=&unique=&tg=&source=&q=`, `GET /api/stats?period=hoy|7d|30d|todo`.
+`GET /api/state`, `/api/events` (SSE), `/api/log`, `/api/engine-config` (con autenticación). Con autenticación Basic: `POST /api/config`, `/api/profiles/{save|activate|delete}`, `/api/service/{start|stop|restart}`, `/api/password`, `/api/reboot`, `/api/radioid` (`{enabled, url, refresh_hours, update}`), `/api/update/{check|install|rollback|settings}`; `/api/lastheard/{settings|clear}`, `/api/health/settings`, `/api/care/{journald|log2ram|watchdog_on|watchdog_off}`, `/api/terminals/forget`, `GET /api/terminal?issi=&hours=`, `GET /api/backup`, `POST /api/restore`; sin autenticación: `GET /api/update`, `GET /api/lastheard?limit=&unique=&tg=&source=&q=`, `GET /api/stats?period=hoy|7d|30d|todo`.
 
 ## Licencias
 EA Station. Bost FlowStation / FlowStation / tetra-bluestation: Apache 2.0; respeta sus avisos de licencia si distribuyes la imagen. Banderas de flag-icons (MIT, `web/flags/LICENSE-flag-icons.txt`). Los nombres de las claves de configuración siguen el `example_config/config.toml` de Bost FlowStation.

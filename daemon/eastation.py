@@ -17,7 +17,7 @@ import threading, time, collections
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
 
-VERSION = "0.17.0"
+VERSION = "0.18.0"
 ETC = "/etc/eastation"
 MASK = "••••"
 PROFILE_NET_KEYS = ("mcc", "mnc", "core_host", "core_port", "core_tls", "core_user", "core_pass")
@@ -496,6 +496,72 @@ class LastHeard:
 
 LH = None
 
+# ------------------------------------------------------------ terminales
+class TermDB:
+    """Terminales vistos (sobreviven a los reinicios) e historial de su señal.
+    Usa la misma base de datos que el Last Heard. La señal se guarda como mucho 1 vez/min por terminal."""
+    KEYS = ("issi", "callsign", "name", "city", "region", "country", "cc", "first", "last", "regs", "rssi_kind")
+
+    def __init__(self, lh):
+        self.lh = lh; self.db = lh.db; self.lock = lh.lock; self.last_sample = {}
+        with self.lock:
+            self.db.execute("CREATE TABLE IF NOT EXISTS terminals (issi TEXT PRIMARY KEY, callsign TEXT, name TEXT, city TEXT,"
+                            " region TEXT, country TEXT, cc TEXT, first REAL, last REAL, regs INTEGER DEFAULT 0, rssi_kind TEXT)")
+            self.db.execute("CREATE TABLE IF NOT EXISTS rssi (issi TEXT, t REAL, v REAL)")
+            self.db.execute("CREATE INDEX IF NOT EXISTS rssi_it ON rssi(issi, t)")
+            self.db.commit()
+
+    def load(self):
+        """Al arrancar: todos los terminales conocidos, como desconectados."""
+        with self.lock:
+            rows = self.db.execute(f"SELECT {','.join(self.KEYS)} FROM terminals").fetchall()
+        for r in rows:
+            d = dict(zip(self.KEYS, r)); d["online"] = False; d["regs"] = d["regs"] or 0
+            try: d.update({k: v for k, v in S.info(d["issi"]).items() if v or k == "dmr"})
+            except Exception: pass
+            S.terminals.setdefault(d["issi"], d)
+
+    def save(self, t, reg=False):
+        vals = [t.get(k) for k in self.KEYS]
+        with self.lock:
+            self.db.execute(f"INSERT INTO terminals ({','.join(self.KEYS)}) VALUES ({','.join('?' * len(self.KEYS))})"
+                            " ON CONFLICT(issi) DO UPDATE SET callsign=excluded.callsign, name=excluded.name,"
+                            " city=excluded.city, region=excluded.region, country=excluded.country, cc=excluded.cc,"
+                            " last=excluded.last, regs=excluded.regs, rssi_kind=COALESCE(excluded.rssi_kind, terminals.rssi_kind)",
+                            vals)
+            self.db.commit()
+
+    def sample(self, issi, v, kind):
+        now = time.time()
+        if v is None or now - self.last_sample.get(issi, 0) < 60: return
+        self.last_sample[issi] = now
+        with self.lock:
+            self.db.execute("INSERT INTO rssi VALUES (?,?,?)", (str(issi), now, float(v)))
+            self.db.execute("UPDATE terminals SET last=?, rssi_kind=? WHERE issi=?", (now, kind, str(issi)))
+            if now - getattr(self, "pruned", 0) > 86400:
+                self.db.execute("DELETE FROM rssi WHERE t < ?", (now - 30 * 86400,)); self.pruned = now
+            self.db.commit()
+
+    def history(self, issi, hours=24):
+        since = time.time() - hours * 3600
+        with self.lock:
+            pts = self.db.execute("SELECT t, v FROM rssi WHERE issi=? AND t>=? ORDER BY t", (str(issi), since)).fetchall()
+            calls = self.db.execute("SELECT COUNT(*), COALESCE(SUM(dur),0), MAX(start) FROM calls WHERE issi=?", (str(issi),)).fetchone()
+        vs = [v for _, v in pts]
+        t = S.terminals.get(str(issi), {})
+        return {"issi": str(issi), "hours": hours, "points": [[round(a), b] for a, b in pts],
+                "min": min(vs) if vs else None, "max": max(vs) if vs else None,
+                "avg": round(sum(vs) / len(vs), 1) if vs else None, "kind": t.get("rssi_kind") or "dBFS",
+                "calls": calls[0], "seconds": round(calls[1]), "last_call": calls[2]}
+
+    def forget(self, issi):
+        with self.lock:
+            self.db.execute("DELETE FROM terminals WHERE issi=?", (str(issi),))
+            self.db.execute("DELETE FROM rssi WHERE issi=?", (str(issi),)); self.db.commit()
+        with S.lock: S.terminals.pop(str(issi), None)
+
+TDB = None
+
 # ----------------------------------------------- alimentación y temperatura
 THROTTLE_BITS = {0: "tensión baja", 1: "frecuencia limitada", 2: "CPU frenada", 3: "límite de temperatura"}
 
@@ -861,15 +927,23 @@ class State:
     def register(self, issi, rssi=None):
         inf = self.info(issi); cs = inf["callsign"]
         with self.lock:
-            t = self.terminals.setdefault(str(issi), {"issi": str(issi), "first": time.time()})
-            t.update(inf, last=time.time(), online=True)
-            if rssi is not None: t["rssi"] = rssi
+            t = self.terminals.setdefault(str(issi), {"issi": str(issi), "first": time.time(), "regs": 0})
+            t.update(inf, last=time.time(), online=True); t["regs"] = (t.get("regs") or 0) + 1
+            if rssi is not None:
+                try: t["rssi"] = float(rssi); t["rssi_kind"] = "dBm"
+                except ValueError: pass
+            snap = dict(t)
+        if TDB:
+            TDB.save(snap)
+            if snap.get("rssi") is not None: TDB.sample(issi, snap["rssi"], "dBm")
         self.emit("register", issi=str(issi), callsign=cs)
 
     def deregister(self, issi):
         with self.lock:
             t = self.terminals.get(str(issi))
             if t: t["online"] = False; t["last"] = time.time()
+            snap = dict(t) if t else None
+        if TDB and snap: TDB.save(snap)
         self.emit("deregister", issi=str(issi), callsign=self.who(issi)[0])
 
     def call_start(self, issi, gssi, ts=None, source="rf"):
@@ -1384,7 +1458,8 @@ class EngineLink:
         elif t == "ms_rssi":
             with S.lock:
                 tt = S.terminals.get(str(m["issi"]))
-                if tt: tt["rssi_dbfs"] = round(float(m["rssi_dbfs"]), 1); tt["last"] = time.time()
+                if tt: tt["rssi_dbfs"] = round(float(m["rssi_dbfs"]), 1); tt["last"] = time.time(); tt["rssi_kind"] = "dBFS"
+            if tt and TDB: TDB.sample(str(m["issi"]), tt["rssi_dbfs"], "dBFS")
         elif t == "call_started":
             ts = int(m.get("ts") or 0); ts = ts if ts in (2, 3, 4) else None
             issi = m.get("caller_issi") or None
@@ -1658,6 +1733,12 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {"lines": list(S.rawlog)[-n:]})
         if p == "/api/events": return self._sse()
         if p == "/api/update": return self._send(200, UPD.info())
+        if p == "/api/terminal":
+            qs = parse_qs(u.query); issi = qs.get("issi", [""])[0]
+            try: hours = max(1, min(720, int(qs.get("hours", ["24"])[0])))
+            except ValueError: hours = 24
+            if not issi.isdigit(): return self._send(400, {"error": "issi"})
+            return self._send(200, TDB.history(issi, hours))
         if p == "/api/stats":
             per = parse_qs(u.query).get("period", ["7d"])[0]
             return self._send(200, LH.stats(per if per in ("hoy", "7d", "30d", "todo") else "7d"))
@@ -1839,6 +1920,10 @@ class Handler(BaseHTTPRequestHandler):
             if not self.demo: self.cfg.save()
             with LH.lock: LH.prune()
             return self._send(200, {"ok": True})
+        if p == "/api/terminals/forget":
+            issi = str(body.get("issi", ""))
+            if not issi.isdigit(): return self._send(400, {"ok": False, "error": "issi"})
+            TDB.forget(issi); return self._send(200, {"ok": True})
         if p == "/api/lastheard/clear":
             LH.clear(); return self._send(200, {"ok": True})
         if p.startswith("/api/update/"):
@@ -1906,10 +1991,11 @@ def main():
     cfg = Config(a.etc)
     Handler.cfg, Handler.web, Handler.demo = cfg, a.web, a.demo
     load_users(os.path.join(a.etc, "users.csv"))
-    global NX, RID, UPD, LH, HL
+    global NX, RID, UPD, LH, HL, TDB
     RID = RadioID(cfg, os.path.join(a.data, "radioid.sqlite"))
     if not a.demo: threading.Thread(target=RID.loop, daemon=True).start()
     LH = LastHeard(cfg, os.path.join(a.data, "lastheard.sqlite"))
+    TDB = TermDB(LH); TDB.load()
     HL = Health(cfg); threading.Thread(target=HL.loop, daemon=True).start()
     UPD = Updater(cfg, os.path.dirname(os.path.dirname(os.path.realpath(__file__))), os.path.realpath(a.web))
     if not a.demo: threading.Thread(target=UPD.loop, daemon=True).start()
