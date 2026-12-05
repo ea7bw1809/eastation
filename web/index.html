@@ -219,6 +219,22 @@ input,select,textarea{background:#060e24;border-color:var(--line);border-radius:
 .wave i{background:var(--acc)}
 .toast{background:var(--card2);border-radius:6px}
 .scrim{display:none}
+/* bordes de ventana en el ámbar del logo */
+:root{--edge:rgba(255,166,48,.42);--edge2:rgba(255,166,48,.22)}
+.card{border-color:var(--edge)}
+.card:hover{border-color:rgba(255,166,48,.6)}
+#side{border-right-color:var(--edge)}
+header.top{border-bottom-color:var(--edge)}
+#side .logo,.sfoot{border-color:var(--edge2)}
+.slot,.prof,.qt .q,.ptm,.cv{border-color:var(--edge2)}
+.onair.live{border-color:var(--edge)}
+.chip{border-color:var(--edge2)}
+#nav .grp{color:#8a96c4}
+#nav button{color:#e09a45}
+#nav button i{color:#e09a45;opacity:.85}
+#nav button:hover{color:#ffb85e;background:var(--card)}
+#nav button.on{color:#ffa630;font-weight:650}
+#nav button.on i{color:#ffa630}
 @media(max-width:900px){
   body{display:block}
   #side{position:fixed;left:0;top:0;bottom:0;width:250px;z-index:40;transform:translateX(-100%);transition:transform .2s}
