@@ -121,6 +121,7 @@ input:focus,select:focus{border-color:var(--acc)}
 .btn:hover{border-color:var(--acc)}
 .btn.p{background:linear-gradient(135deg,var(--acc),var(--acc2));color:#04121a;border:0}
 .btn.d{color:var(--bad)}
+.btn:disabled{opacity:.4;cursor:not-allowed;filter:grayscale(.6)}
 .slider{display:flex;align-items:center;gap:10px}.slider input[type=range]{flex:1;padding:0;accent-color:var(--acc)}
 .slider output{min-width:70px;text-align:right;font-family:var(--mono)}
 .meter{height:8px;border-radius:6px;background:rgba(255,255,255,.06);overflow:hidden;margin-top:6px}
@@ -240,6 +241,10 @@ header.top{border-bottom-color:var(--edge)}
 #nav button:hover{color:#ffb85e;background:var(--card)}
 #nav button.on{color:#ffa630;font-weight:650}
 #nav button.on i{color:#ffa630}
+#nav .ndot{width:8px;height:8px;border-radius:50%;background:var(--ok);box-shadow:0 0 8px var(--ok);margin-left:auto}
+.upv{display:flex;gap:28px;flex-wrap:wrap;align-items:flex-end}
+.upv .v{font-size:26px;font-weight:700;font-family:var(--mono)}
+.upv .new{color:var(--ok)}
 @media(max-width:900px){
   body{display:block}
   #side{position:fixed;left:0;top:0;bottom:0;width:250px;z-index:40;transform:translateX(-100%);transition:transform .2s}
@@ -281,6 +286,7 @@ header.top{border-bottom-color:var(--edge)}
     <button data-v="nx"><i>▭</i>Pantalla Nextion</button>
     <div class="grp">Sistema</div>
     <button data-v="sys"><i>⚙</i>Sistema</button>
+    <button data-v="upd"><i>⟳</i>Actualizar<span class="ndot" id="updDot" hidden></span></button>
   </nav>
   <div class="sfoot"><span class="chip demo" id="demoChip" hidden>MODO DEMO</span><div class="mono" id="sideVer">EA Station</div></div>
 </aside>
@@ -481,6 +487,34 @@ header.top{border-bottom-color:var(--edge)}
   <div class="btns"><button class="btn p" data-save="nx">Guardar pantalla</button><button class="btn" id="nxTpl">Plantilla EA8DLF</button></div>
 </section>
 
+<!-- ACTUALIZAR -->
+<section class="view" id="v-upd">
+  <div class="grid g2">
+    <div class="card"><h3>Versión <span class="r hint" id="upSt"></span></h3>
+      <div class="upv">
+        <div><div class="hint">Instalada</div><div class="v" id="upLocal">—</div><div class="hint mono" id="upLsha"></div></div>
+        <div><div class="hint">En GitHub</div><div class="v" id="upRemote">—</div><div class="hint mono" id="upRsha"></div></div>
+      </div>
+      <div class="hint" id="upMsg" style="margin-top:12px"></div>
+      <div class="btns">
+        <button class="btn" id="upCheck">Buscar actualización</button>
+        <button class="btn p" id="upInstall" disabled>Instalar</button>
+        <button class="btn d" id="upBack" hidden>Volver a la anterior</button>
+      </div>
+      <div class="hint" style="margin-top:12px">Actualiza el panel y el daemon. El motor radio y tu configuración no se tocan. Antes de instalar se guarda una copia para poder volver atrás.</div>
+    </div>
+    <div class="card"><h3>Últimos cambios</h3><div class="list" id="upLog"><div class="hint">Pulsa «Buscar actualización»</div></div></div>
+  </div>
+  <div class="card" style="margin-top:14px"><h3>Origen</h3>
+    <div class="form">
+      <label>Repositorio de GitHub<input id="upRepo" spellcheck="false" placeholder="usuario/proyecto"></label>
+      <label>Rama<input id="upBranch" spellcheck="false" placeholder="main"></label>
+    </div>
+    <label style="flex-direction:row;align-items:center;gap:8px;margin-top:10px"><input type="checkbox" id="upAuto">Comprobar sola cada 12 horas</label>
+    <div class="btns"><button class="btn p" id="upSave">Guardar</button></div>
+  </div>
+</section>
+
 <!-- SISTEMA -->
 <section class="view" id="v-sys">
   <div class="grid g3">
@@ -642,6 +676,7 @@ function spark(){const a=ST.activity,W=600,H=90,mx=Math.max(3,...a),st=W/(a.leng
 function meter(id,v,max,txt,hotAt){const el=$(id);if(v==null){el.querySelector('i').style.width='0';return}
   el.querySelector('i').style.width=Math.min(100,v/max*100)+'%';el.classList.toggle('hot',v>=hotAt)}
 function sys(){const s=ST.system||{};
+  $('#updDot').hidden=!(ST.update&&ST.update.available);
   const r=ST.radioid;if(r){$('#ridSt').textContent=(r.enabled?'':'desactivada · ')+(r.count?r.count.toLocaleString('es-ES')+' indicativos · ':'')+r.status+(r.updated?' · '+new Date(r.updated*1000).toLocaleString('es-ES'):'');
     if(!sys._rid){sys._rid=1;$('#ridUrl').value=r.url||'';$('#ridH').value=r.refresh_hours||24;$('#ridEn').checked=!!r.enabled}}
   $('#hw').innerHTML=[['Modelo',s.model],['Host',s.hostname],['IP',(s.ip||[]).join(' ')],['Versión',s.version],['Uptime daemon',ago(Date.now()/1000-ST.uptime).replace(' ',' ')]]
@@ -873,6 +908,39 @@ function applyLocal(url,b){
 $$('[data-save]').forEach(b=>b.onclick=()=>post('api/config',payload(b.dataset.save)));
 $$('[data-svc]').forEach(b=>b.onclick=()=>{if(b.dataset.svc!=='stop'||confirmBox('¿Parar la BTS?'))post('api/service/'+b.dataset.svc,{})});
 $('#reboot').onclick=()=>{if(confirmBox('¿Reiniciar la Raspberry?'))post('api/reboot',{})};
+/* ---------- actualizar ---------- */
+let UP=null;
+function upRender(u){UP=u;if(!u)return;
+  $('#upLocal').textContent=u.version;$('#upLsha').textContent=u.local_sha?'commit '+u.local_sha:'';
+  $('#upRemote').textContent=u.remote_version||'—';$('#upRemote').classList.toggle('new',!!u.available);
+  $('#upRsha').textContent=u.remote_sha?'commit '+u.remote_sha:'';
+  $('#upSt').textContent=u.checked?'comprobado '+new Date(u.checked*1000).toLocaleString('es-ES'):'';
+  $('#upMsg').textContent=u.busy?'Instalando…':u.available?'Hay una versión nueva disponible.':u.remote_version?'Tienes la última versión.':(u.status||'');
+  if(/error/.test(u.status||''))$('#upMsg').textContent=u.status;
+  $('#upInstall').disabled=!u.available||u.busy;$('#upBack').hidden=!u.can_rollback;
+  $('#upLog').innerHTML=(u.commits||[]).map(c=>`<div class="row"><div class="main"><b>${esc(c.msg)}</b><div class="sub mono">${esc(c.sha)} · ${esc(new Date(c.date).toLocaleString('es-ES'))}</div></div></div>`).join('')||'<div class="hint">Pulsa «Buscar actualización»</div>';
+  if(!upRender._f){upRender._f=1;$('#upRepo').value=u.repo||'';$('#upBranch').value=u.branch||'';$('#upAuto').checked=!!u.auto_check}}
+async function upLoad(){if(DEMO){upRender({version:'0.11.0',local_sha:'',remote_version:'0.11.0',remote_sha:'abc1234',available:false,checked:Date.now()/1000,commits:[{sha:'abc1234',msg:'Demo: pestaña Actualizar',date:new Date().toISOString()}],repo:'ea7bw1809/eastation',branch:'main',auto_check:true,can_rollback:false,status:'comprobado'});return}
+  try{upRender(await(await fetch('api/update')).json())}catch(e){}}
+async function upPost(act,body){
+  if(DEMO){toast('Demo: no se instala nada');return null}
+  if(!AUTH){pending=['api/update/'+act,body||{}];$('#login').classList.add('on');return null}
+  const r=await fetch('api/update/'+act,{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Basic '+AUTH},body:JSON.stringify(body||{})});
+  if(r.status===401){AUTH=null;$('#login').classList.add('on');return null}
+  return r.json().catch(()=>({}))}
+$('#upCheck').onclick=async()=>{$('#upMsg').textContent='Comprobando…';const j=await upPost('check');if(j){if(j.version)upRender(j);toast(j.ok?'Comprobado ✓':'Error: '+(j.msg||''))}};
+function upWait(old){$('#upMsg').textContent='Reiniciando el panel…';let n=0;
+  const t=setInterval(async()=>{n++;try{const u=await(await fetch('api/update',{cache:'no-store'})).json();
+    if(u.version!==old||n>20){clearInterval(t);toast('Panel actualizado a '+u.version);setTimeout(()=>location.reload(),800)}}catch(e){}if(n>40)clearInterval(t)},2000)}
+$('#upInstall').onclick=async()=>{if(!confirmBox('¿Instalar la versión '+(UP&&UP.remote_version||'')+'?'))return;
+  $('#upMsg').textContent='Descargando e instalando…';const old=UP&&UP.version;const j=await upPost('install');
+  if(j){toast(j.ok?j.msg:'Error: '+(j.msg||j.error));if(j.ok)upWait(old);else upLoad()}};
+$('#upBack').onclick=async()=>{if(!confirmBox('¿Volver a la versión anterior?'))return;const old=UP&&UP.version;const j=await upPost('rollback');
+  if(j){toast(j.ok?j.msg:'Error: '+(j.msg||j.error));if(j.ok)upWait(old)}};
+$('#upSave').onclick=async()=>{const j=await upPost('settings',{repo:$('#upRepo').value.trim(),branch:$('#upBranch').value.trim()||'main',auto_check:$('#upAuto').checked});
+  if(j){toast(j.ok?'Guardado ✓':'Error: '+(j.error||''));upLoad()}};
+$$('#nav [data-v="upd"]').forEach(b=>b.addEventListener('click',upLoad));
+if(location.hash==='#upd')setTimeout(upLoad,500);
 const ridBody=()=>({enabled:$('#ridEn').checked,url:$('#ridUrl').value.trim(),refresh_hours:+$('#ridH').value||24});
 $('#ridSave').onclick=()=>post('api/radioid',ridBody());
 $('#ridUpd').onclick=async()=>{if(await post('api/radioid',{...ridBody(),update:true}))setTimeout(fetchState,1500)};
