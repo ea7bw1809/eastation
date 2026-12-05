@@ -242,6 +242,15 @@ header.top{border-bottom-color:var(--edge)}
 #nav button.on{color:#ffa630;font-weight:650}
 #nav button.on i{color:#ffa630}
 #nav .ndot{width:8px;height:8px;border-radius:50%;background:var(--ok);box-shadow:0 0 8px var(--ok);margin-left:auto}
+.lhbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px}
+.lhbar input,.lhbar select{width:auto;padding:6px 10px}
+.lhbar .seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.lhbar .seg button{background:none;border:0;color:var(--mut);padding:6px 12px;cursor:pointer;font-weight:600}
+.lhbar .seg button.on{background:var(--acc);color:#031026}
+#lhTable td{white-space:nowrap}#lhTable td.wrap{white-space:normal;min-width:140px}
+#lhTable tr.live td{background:rgba(255,92,122,.08)}
+.tagx{font-size:10.5px;font-weight:700;letter-spacing:.8px;padding:2px 7px;border-radius:5px;background:rgba(59,139,255,.18);color:var(--acc2)}
+.tagx.rf{background:rgba(54,224,124,.16);color:var(--ok)}.tagx.air{background:var(--bad);color:#fff;animation:pulse 1.2s infinite}
 .upv{display:flex;gap:28px;flex-wrap:wrap;align-items:flex-end}
 .upv .v{font-size:26px;font-weight:700;font-family:var(--mono)}
 .upv .new{color:var(--ok)}
@@ -277,6 +286,7 @@ header.top{border-bottom-color:var(--edge)}
     <button data-v="panel" class="on"><i>◉</i>Inicio</button>
     <button data-v="terms"><i>☰</i>Terminales</button>
     <button data-v="act"><i>≡</i>Actividad</button>
+    <button data-v="lh"><i>☏</i>Last Heard</button>
     <button data-v="rf"><i>∿</i>RF en directo</button>
     <div class="grp">Configuración</div>
     <button data-v="red"><i>⇄</i>Red y perfiles</button>
@@ -487,6 +497,24 @@ header.top{border-bottom-color:var(--edge)}
   <div class="btns"><button class="btn p" data-save="nx">Guardar pantalla</button><button class="btn" id="nxTpl">Plantilla EA8DLF</button></div>
 </section>
 
+<!-- LAST HEARD -->
+<section class="view" id="v-lh">
+  <div class="card"><h3>Last Heard <span class="r hint" id="lhInfo"></span></h3>
+    <div class="lhbar">
+      <span class="seg"><button data-lhm="0" class="on">Todas</button><button data-lhm="1">Una por indicativo</button></span>
+      <select id="lhTg"><option value="">Todos los TG</option></select>
+      <select id="lhSrc"><option value="">RF y red</option><option value="rf">Solo RF</option><option value="red">Solo red</option></select>
+      <input id="lhQ" placeholder="Buscar indicativo, nombre, ciudad…" spellcheck="false" style="flex:1;min-width:180px">
+    </div>
+    <div style="overflow-x:auto"><table><thead><tr><th>Hora</th><th>Indicativo</th><th>Nombre</th><th>Ubicación</th><th>TG</th><th>Duración</th><th>Origen</th><th id="lhCntH" hidden>Pases</th></tr></thead><tbody id="lhTable"></tbody></table></div>
+    <div class="hint" id="lhEmpty" style="margin-top:10px"></div>
+  </div>
+  <div class="card" style="margin-top:14px"><h3>Historial</h3>
+    <div class="form"><label>Guardar los últimos (días)<input id="lhDays" type="number" min="1" max="3650"></label></div>
+    <div class="btns"><button class="btn p" id="lhSave">Guardar</button><button class="btn d" id="lhClear">Borrar historial</button></div>
+  </div>
+</section>
+
 <!-- ACTUALIZAR -->
 <section class="view" id="v-upd">
   <div class="grid g2">
@@ -599,7 +627,7 @@ function connectSSE(){
   es.onerror=()=>{es.close();setTimeout(connectSSE,4000)};
 }
 function onEvent(ev){
-  if(!ST)return;if(ev.kind==='rf'){rfIn(ev);return}ST.events.unshift(ev);ST.events.length=Math.min(ST.events.length,300);
+  if(!ST)return;if(ev.kind==='rf'){rfIn(ev);return}if(ev.kind==='lh'){lhIn(ev);return}ST.events.unshift(ev);ST.events.length=Math.min(ST.events.length,300);
   if(ev.kind==='call_start'||ev.kind==='call_end'||ev.kind==='register'||ev.kind==='deregister'||ev.kind==='sds')fetchState();
   else render();
 }
@@ -647,7 +675,7 @@ function render(){
   $('#termShort').innerHTML=online.slice(0,10).map(t=>`<div class="row"><div class="ico reg">●</div><div class="main">${flag(t)}<b>${esc(t.callsign)}</b><div class="sub">${sub2(t,'ISSI '+esc(t.issi))}</div></div>${bars(t.rssi)}<div class="time">${ago(t.last)}</div></div>`).join('')||'<div class="hint">Ningún terminal registrado</div>';
   $('#termCount').textContent=online.length+' online / '+ST.terminals.length;
   $('#termTable').innerHTML=ST.terminals.map(t=>`<tr><td><span class="dot ${t.online?'ok':''}" style="display:inline-block"></span></td><td>${flag(t)}<b>${esc(t.callsign)}</b></td><td class="mono">${esc(t.issi)}</td><td>${esc(t.name||'')}</td><td class="hint">${esc([t.city,t.region,t.country].filter(Boolean).join(', '))}</td><td>${bars(t.rssi)} <span class="hint mono">${t.rssi_dbfs!=null?t.rssi_dbfs+' dBFS':t.rssi!=null?t.rssi+' dBm':''}</span></td><td class="hint">${ago(t.last)}</td></tr>`).join('');
-  spark();sys();
+  spark();sys();if(lhOn())lhRender();
 }
 function bars(r){if(r==null)return '<span class="bars"></span>';const n=r>-65?4:r>-80?3:r>-95?2:1;
   return '<span class="bars">'+[4,7,10,14].map((h,i)=>`<i style="height:${h}px" class="${i<n?'on':''}"></i>`).join('')+'</span>'}
@@ -908,6 +936,42 @@ function applyLocal(url,b){
 $$('[data-save]').forEach(b=>b.onclick=()=>post('api/config',payload(b.dataset.save)));
 $$('[data-svc]').forEach(b=>b.onclick=()=>{if(b.dataset.svc!=='stop'||confirmBox('¿Parar la BTS?'))post('api/service/'+b.dataset.svc,{})});
 $('#reboot').onclick=()=>{if(confirmBox('¿Reiniciar la Raspberry?'))post('api/reboot',{})};
+/* ---------- last heard ---------- */
+let LHD={rows:[],tgs:[],total:0},LHU=false,lhT=null;
+const lhOn=()=>$('#v-lh').classList.contains('on');
+function fmtWhen(t){const d=new Date(t*1000),n=new Date();const hm=d.toLocaleTimeString('es-ES',{hour:'2-digit',minute:'2-digit',second:'2-digit'});
+  return d.toDateString()===n.toDateString()?hm:d.toLocaleDateString('es-ES',{day:'2-digit',month:'2-digit'})+' '+hm}
+function lhRow(r,live){const src=r.source==='red'?'<span class="tagx">RED</span>':'<span class="tagx rf">RF</span>';
+  const loc=[r.city,r.region,r.country].filter(Boolean).join(', ');
+  return `<tr class="${live?'live':''}"><td class="mono hint">${live?'<span class="tagx air">EN EL AIRE</span>':fmtWhen(r.start)}</td><td>${flag(r)}<b>${esc(r.callsign)}</b><div class="hint mono" style="font-size:11px">${esc(r.issi)}</div></td>
+    <td class="wrap">${esc(r.name||'')}</td><td class="wrap hint">${esc(loc)}</td><td class="mono">TG ${esc(r.gssi)}</td>
+    <td class="mono">${live?'<span class="lhlive" data-s="'+r.since+'"></span>':(r.dur??'')+' s'}</td><td>${src} <span class="hint mono">TS${esc(r.ts)}</span></td>${LHU?`<td class="mono">${r.count||1}</td>`:''}</tr>`}
+function lhRender(){
+  const f={tg:$('#lhTg').value,src:$('#lhSrc').value,q:$('#lhQ').value.trim().toLowerCase()};
+  const live=Object.entries(ST&&ST.timeslots||{}).filter(([n,s])=>s&&s.use==='voz'&&s.issi).map(([n,s])=>({...s,ts:n}))
+    .filter(s=>(!f.tg||s.gssi===f.tg)&&(!f.src||s.source===f.src)&&(!f.q||[s.callsign,s.name,s.city,s.country,s.issi].join(' ').toLowerCase().includes(f.q)));
+  $('#lhCntH').hidden=!LHU;
+  $('#lhTable').innerHTML=live.map(s=>lhRow(s,true)).join('')+LHD.rows.map(r=>lhRow(r)).join('');
+  $('#lhEmpty').textContent=LHD.rows.length||live.length?'':'Todavía no hay transmisiones guardadas.';
+  $('#lhInfo').textContent=LHD.total?LHD.total.toLocaleString('es-ES')+' pases guardados · '+LHD.keep_days+' días':'';
+  const cur=$('#lhTg').value;$('#lhTg').innerHTML='<option value="">Todos los TG</option>'+LHD.tgs.map(t=>`<option value="${esc(t)}">TG ${esc(t)}</option>`).join('');$('#lhTg').value=cur;
+  if(!lhRender._f&&LHD.keep_days){lhRender._f=1;$('#lhDays').value=LHD.keep_days}}
+async function lhLoad(){
+  if(DEMO){const rows=ST.events.filter(e=>e.kind==='call_end').map((e,i)=>({...e,id:i,start:e.t-(e.dur||0),count:1}));
+    LHD={rows:LHU?rows.filter((r,i,a)=>a.findIndex(x=>x.issi===r.issi)===i).map(r=>({...r,count:rows.filter(x=>x.issi===r.issi).length})):rows,tgs:[...new Set(rows.map(r=>r.gssi))],total:rows.length,keep_days:90};lhRender();return}
+  const q=new URLSearchParams({limit:'200',unique:LHU?'1':'0',tg:$('#lhTg').value,source:$('#lhSrc').value,q:$('#lhQ').value.trim()});
+  try{LHD=await(await fetch('api/lastheard?'+q)).json();lhRender()}catch(e){}}
+function lhIn(r){if(!lhOn())return;const f=$('#lhTg').value||$('#lhSrc').value||$('#lhQ').value.trim();
+  if(f||LHU){lhLoad();return}LHD.rows.unshift(r);LHD.rows.length=Math.min(LHD.rows.length,200);LHD.total++;
+  if(!LHD.tgs.includes(r.gssi))LHD.tgs.push(r.gssi);lhRender()}
+$$('[data-lhm]').forEach(b=>b.onclick=()=>{LHU=b.dataset.lhm==='1';$$('[data-lhm]').forEach(x=>x.classList.toggle('on',x===b));lhLoad()});
+$('#lhTg').onchange=lhLoad;$('#lhSrc').onchange=lhLoad;$('#lhQ').oninput=()=>{clearTimeout(lhT);lhT=setTimeout(lhLoad,300)};
+$$('#nav [data-v="lh"]').forEach(b=>b.addEventListener('click',lhLoad));
+if(location.hash==='#lh')setTimeout(lhLoad,600);
+setInterval(()=>{if(!lhOn())return;$$('.lhlive').forEach(x=>x.textContent=(Date.now()/1000-x.dataset.s).toFixed(1)+' s')},250);
+$('#lhSave').onclick=async()=>{if(await post('api/lastheard/settings',{keep_days:+$('#lhDays').value||90}))lhLoad()};
+$('#lhClear').onclick=async()=>{if(confirmBox('¿Borrar todo el historial de Last Heard?')&&await post('api/lastheard/clear',{}))lhLoad()};
+
 /* ---------- actualizar ---------- */
 let UP=null;
 function upRender(u){UP=u;if(!u)return;
