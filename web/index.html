@@ -267,6 +267,10 @@ header.top{border-bottom-color:var(--edge)}
 .hlst{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;font-size:13px}
 .hlst .k{color:var(--mut)}.hlst .ok{color:var(--ok)}.hlst .warn{color:var(--warn)}.hlst .crit{color:var(--bad);font-weight:700}
 .tline{width:100%;height:110px;display:block;margin-top:12px}
+.chk{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:6px 14px;margin:10px 0}
+.chk label{flex-direction:row;align-items:flex-start;gap:8px;color:var(--tx);font-size:13px}
+.chk label small{display:block;color:var(--dim);font-size:11px}
+.bksum{border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin-top:10px;font-size:13px}
 .upv{display:flex;gap:28px;flex-wrap:wrap;align-items:flex-end}
 .upv .v{font-size:26px;font-weight:700;font-family:var(--mono)}
 .upv .new{color:var(--ok)}
@@ -617,6 +621,23 @@ header.top{border-bottom-color:var(--edge)}
           <label>Temperatura crítica (°C)<input id="hlC" type="number" min="40" max="90"></label>
         </div>
         <div class="btns"><button class="btn p" id="hlSave">Guardar</button></div>
+      </div>
+    </div>
+  </div>
+  <div class="card" style="margin-top:14px"><h3>Copia de seguridad</h3>
+    <div class="grid g2">
+      <div>
+        <div class="hint">Descarga toda la configuración (estación, perfiles de red, radio, celda, temporizadores, Nextion, usuarios y patrones) en un fichero. Sirve de copia o para pasarla a otra Raspberry.</div>
+        <div class="hint" style="margin-top:6px;color:var(--warn)">Incluye las claves de los servidores Brew: guárdalo en un sitio seguro y no lo subas a GitHub.</div>
+        <div class="btns"><button class="btn p" id="bkExp">Exportar configuración</button></div>
+      </div>
+      <div>
+        <label>Importar desde un fichero<input type="file" id="bkFile" accept=".json,application/json"></label>
+        <div id="bkSum" hidden>
+          <div class="bksum" id="bkInfo"></div>
+          <div class="chk" id="bkParts"></div>
+          <div class="btns"><button class="btn p" id="bkImp">Importar y reiniciar BTS</button></div>
+        </div>
       </div>
     </div>
   </div>
@@ -1049,6 +1070,35 @@ if(location.hash==='#lh')setTimeout(lhLoad,600);
 setInterval(()=>{if(!lhOn())return;$$('.lhlive').forEach(x=>x.textContent=(Date.now()/1000-x.dataset.s).toFixed(1)+' s')},250);
 $('#lhSave').onclick=async()=>{if(await post('api/lastheard/settings',{keep_days:+$('#lhDays').value||90}))lhLoad()};
 $('#lhClear').onclick=async()=>{if(confirmBox('¿Borrar todo el historial de Last Heard?')&&await post('api/lastheard/clear',{}))lhLoad()};
+
+/* ---------- copia de seguridad ---------- */
+const BK_PARTS=[['station','Estación','indicativo, nombre, ubicación',1],['network','Red y perfiles','servidores Brew, claves, MCC/MNC, TG',1],
+  ['rf','Radio','frecuencia, dúplex, PPM, ganancias. Desmárcalo si es otra Raspberry u otro SXceiver',1],['cell','Celda y temporizadores','',1],
+  ['nextion','Pantalla Nextion','',1],['extras','Otros ajustes','DMR ID, actualizaciones, Last Heard, avisos',1],['web','Contraseña del panel','',0],
+  ['f:users.csv','Usuarios (users.csv)','',1],['f:patterns.json','Patrones del log (patterns.json)','',1]];
+let BK=null;
+async function authFetch(url){if(!AUTH){$('#login').classList.add('on');return null}
+  const r=await fetch(url,{headers:{'Authorization':'Basic '+AUTH}});if(r.status===401){AUTH=null;$('#login').classList.add('on');return null}return r}
+$('#bkExp').onclick=async()=>{
+  let blob,name='eastation-copia.json';
+  if(DEMO){blob=new Blob([JSON.stringify({eastation_backup:1,version:'demo',created:new Date().toISOString(),hostname:'eastation',callsign:CFG.station.callsign,config:CFG,files:{}},null,2)],{type:'application/json'})}
+  else{const r=await authFetch('api/backup');if(!r)return;if(!r.ok){toast('Error al exportar');return}
+    blob=await r.blob();const m=/filename="([^"]+)"/.exec(r.headers.get('Content-Disposition')||'');if(m)name=m[1]}
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();
+  setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000);toast('Copia descargada ✓')};
+$('#bkFile').onchange=async e=>{const f=e.target.files[0];$('#bkSum').hidden=true;BK=null;if(!f)return;
+  try{BK=JSON.parse(await f.text());if(BK.eastation_backup!==1||!BK.config)throw 0}catch(_){toast('Ese fichero no es una copia de EA Station');return}
+  const c=BK.config,rf=c.rf||{},pr=(c.profiles||[]).map(p=>p.name).join(', ')||'—',files=BK.files||{};
+  const nu=(files['users.csv']||'').split('\n').filter(l=>/^\d/.test(l.trim())).length;
+  $('#bkInfo').innerHTML=`<b>${esc(BK.callsign||'')}</b> · ${esc(BK.hostname||'')} · EA Station ${esc(BK.version||'')}<div class="hint">${esc(new Date(BK.created).toLocaleString('es-ES'))}</div>`+
+    `<div class="hint" style="margin-top:6px">DL ${rf.dl_freq_hz?(rf.dl_freq_hz/1e6).toFixed(4)+' MHz':'—'} · perfiles: ${esc(pr)} · ${nu} usuarios</div>`;
+  $('#bkParts').innerHTML=BK_PARTS.filter(([k])=>!k.startsWith('f:')||k.slice(2) in files).map(([k,t,h,on])=>`<label><input type="checkbox" data-bk="${k}" ${on?'checked':''}><span>${t}${h?`<small>${h}</small>`:''}</span></label>`).join('');
+  $('#bkSum').hidden=false};
+$('#bkImp').onclick=async()=>{if(!BK)return;const sel=$$('[data-bk]').filter(x=>x.checked).map(x=>x.dataset.bk);
+  const parts=sel.filter(k=>!k.startsWith('f:')),files=sel.filter(k=>k.startsWith('f:')).map(k=>k.slice(2));
+  if(!sel.length){toast('Marca algo para importar');return}
+  if(!confirmBox('¿Importar '+sel.length+' apartados? Se reiniciará la BTS.'))return;
+  if(await post('api/restore',{backup:BK,parts,files})){$('#bkFile').value='';$('#bkSum').hidden=true;BK=null;setTimeout(()=>location.reload(),4000)}};
 
 /* ---------- estadísticas ---------- */
 let STP='7d',STD=null;
