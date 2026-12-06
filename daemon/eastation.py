@@ -17,7 +17,7 @@ import threading, time, collections
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
 
-VERSION = "0.26.0"
+VERSION = "0.26.1"
 ETC = "/etc/eastation"
 MASK = "••••"
 PROFILE_NET_KEYS = ("mcc", "mnc", "core_host", "core_port", "core_tls", "core_user", "core_pass")
@@ -2631,6 +2631,21 @@ def load_users(path):
                                          "region": parts[3] if len(parts) > 3 else ""}
     except FileNotFoundError: pass
 
+def engine_version_env(unit):
+    """Pasa la versión de EA Station al motor (la muestra el core Brew). Se aplica la
+    próxima vez que arranque el motor; no lo reinicia."""
+    d = f"/etc/systemd/system/{unit}.d"; f = os.path.join(d, "eastation-version.conf")
+    txt = f"# EA Station: versión que el motor anuncia al core Brew\n[Service]\nEnvironment=EASTATION_VERSION={VERSION}\n"
+    try:
+        with open(f) as fh:
+            if fh.read() == txt: return
+    except Exception: pass
+    try:
+        os.makedirs(d, exist_ok=True)
+        with open(f, "w") as fh: fh.write(txt)
+        subprocess.run(["systemctl", "daemon-reload"], capture_output=True, timeout=30)
+    except Exception as e: print("versión del motor:", e)
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--etc", default=ETC)
@@ -2661,6 +2676,8 @@ def main():
         threading.Thread(target=demo_loop, args=(cfg,), daemon=True).start()
         threading.Thread(target=demo_rf, daemon=True).start()
     else:
+        unit = cfg.data["engine"]["unit"]
+        engine_version_env(unit if unit.endswith(".service") else unit + ".service")
         # Al arrancar (p. ej. tras actualizar EA Station) se regenera el config del motor;
         # si ha cambiado, se reinicia el motor para aplicarlo.
         if getattr(cfg, "_dirty", False): cfg.save()
