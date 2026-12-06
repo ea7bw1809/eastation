@@ -707,7 +707,7 @@ span.ok,b.ok{color:var(--ok)}span.warn{color:var(--warn)}b.crit,span.crit{color:
       <div class="btns"><button class="btn p" data-svsave="sdscmd">Guardar</button></div>
     </div>
     <div class="card"><h3>Meteo: METAR</h3>
-      <div class="hint">Desde el walkie se manda un SDS al ISSI del servicio: <span class="mono">METAR LEBA</span> (parte de un aeropuerto por su código ICAO) o <span class="mono">WX Palma del Rio</span> (tiempo actual de una localidad). Tiene que empezar por METAR o WX; si no, no contesta. También puede enviar un METAR de forma periódica a un TG.</div>
+      <div class="hint">Desde el walkie se manda un SDS al ISSI del servicio: <span class="mono">METAR LEBA</span> (parte de un aeropuerto por su código ICAO) o <span class="mono">WX Sevilla</span> (tiempo actual de una localidad). Tiene que empezar por METAR o WX; si no, no contesta. También puede enviar un METAR de forma periódica a un TG.</div>
       <div class="fields" id="svWx"></div>
       <div class="btns"><button class="btn p" data-svsave="wx">Guardar</button></div>
     </div>
@@ -1504,7 +1504,7 @@ function wzShow(){const d=WZ.d,st=WZ_STEPS[WZ.i];$('#wzStep').textContent=(WZ.i+
   const B={acceso:`<p>Bienvenido a <b>EA Station</b>. En unos pasos dejamos la BTS lista. Entra con la cuenta del panel (de fábrica: <span class="mono">admin</span> / <span class="mono">eastation</span>).</p><div class="form">${wzIn('user','Usuario')}${wzIn('cur','Contraseña','type="password"')}</div>`,
     claves:`<p>Cambia la contraseña de fábrica del panel${ST.setup&&ST.setup.default_pass?' (<b>obligatorio</b>)':''}. Mínimo 6 caracteres.</p><div class="form">${wzIn('pw','Nueva contraseña del panel','type="password" autocomplete="new-password"')}${wzIn('pw2','Repítela','type="password" autocomplete="new-password"')}</div>
       <p class="hint" style="margin-top:10px">Opcional: nueva contraseña del usuario de la Raspberry (el de SSH).</p><div class="form">${wzIn('ospw','Contraseña SSH (opcional)','type="password" autocomplete="new-password"')}</div>`,
-    estacion:`<div class="form">${wzIn('callsign','Indicativo','style="text-transform:uppercase"')}${wzIn('name','Nombre de la estación')}${wzIn('location','Ubicación','','p. ej. Palma del Río')}<span></span>${wzIn('lat','Latitud','type="number" step="any"')}${wzIn('lon','Longitud','type="number" step="any"')}</div>`,
+    estacion:`<div class="form">${wzIn('callsign','Indicativo','style="text-transform:uppercase"')}${wzIn('name','Nombre de la estación')}${wzIn('location','Ubicación','','p. ej. Sevilla')}<span></span>${wzIn('lat','Latitud','type="number" step="any"')}${wzIn('lon','Longitud','type="number" step="any"')}</div>`,
     sdr:`<p>Elige el SDR. Pulsa <b>Buscar</b> para ver los conectados o escríbelo a mano.</p><div class="btns" style="margin-top:0"><button class="btn" id="wzFind">Buscar SDR</button></div><div class="list" id="wzDevs">${(d.devs||[]).map((x,i)=>`<label class="row" style="flex-direction:row;cursor:pointer"><input type="radio" name="wzdev" value="${i}" ${x.args===d.device?'checked':''}><div class="main"><b>${esc(x.label)}</b><div class="sub mono">${esc(x.args)}</div></div></label>`).join('')}</div><div class="form">${wzIn('device','Dispositivo (device)','spellcheck="false"','SXceiver: driver=sx · LimeSDR: driver=lime')}</div>`,
     radio:`<div class="form">${wzIn('dl','Frecuencia de bajada DL (MHz)','inputmode="decimal"','La que escuchan los walkies')}${wzIn('dx','Dúplex (MHz)','inputmode="decimal"','UL = DL + dúplex. Estándar: −10, −7, −8, −5, −9,5 o 0')}${wzIn('ppm','Corrección PPM','inputmode="decimal"')}</div>
       <label class="sw" style="margin-top:10px"><input type="checkbox" data-wz="enable" ${d.enable?'checked':''}><span>Poner la radio en el aire al terminar</span></label>`,
@@ -1541,7 +1541,7 @@ const SV_DEF={
  wx:['#svWx',[['enabled','Activado','bool'],['service_issi','ISSI del servicio','num','Al que se mandan las peticiones (por defecto 9998).',1,16777215],
    ['periodic_enabled','Envío periódico','bool'],['periodic_icao','Aeropuerto (ICAO)','text','4 letras, p. ej. LEBA (Córdoba), LEZL (Sevilla).'],
    ['periodic_issi','Destino del envío periódico','num','',0,16777215],['periodic_is_group','El destino es un TG','bool'],['periodic_interval_secs','Cada','s','Mínimo 300 s.',300,86400]]],
- aprs_wx:['#svAprs',[['enabled','Activado','bool'],['apikey','Clave API de aprs.fi','text'],['default_call','Estación por defecto','text','Para un APRSWX sin indicativo, p. ej. EA7BW-13.'],
+ aprs_wx:['#svAprs',[['enabled','Activado','bool'],['apikey','Clave API de aprs.fi','text'],['default_call','Estación por defecto','text','Para un APRSWX sin indicativo, p. ej. EA0XXX-13.'],
    ['max_age_secs','Marcar como antiguo tras','s','0 = nunca.',0,86400],['periodic_enabled','Envío periódico','bool'],['periodic_call','Estación del envío periódico','text','Vacío = la de por defecto.'],
    ['periodic_dest','Destino del envío periódico','num','',0,16777215],['periodic_is_group','El destino es un TG','bool'],['periodic_interval_secs','Cada','s','Mínimo 300 s.',300,86400]]],
  dapnet:['#svDap',[['enabled','Activado','bool'],['username','Usuario de hampager.de','text'],['password','Contraseña','pass'],

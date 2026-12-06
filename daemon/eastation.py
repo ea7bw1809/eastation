@@ -17,7 +17,7 @@ import threading, time, collections
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
 
-VERSION = "0.26.3"
+VERSION = "0.26.4"
 ETC = "/etc/eastation"
 MASK = "••••"
 PROFILE_NET_KEYS = ("mcc", "mnc", "core_host", "core_port", "core_tls", "core_user", "core_pass")
@@ -2201,7 +2201,7 @@ class Handler(BaseHTTPRequestHandler):
             if not self._auth(): return
             if self.demo:
                 return self._send(200, {"available": True, "radio": "enabled", "iface": "wlan0", "busy": "", "msg": "",
-                    "devices": [{"device": "wlan0", "type": "wifi", "state": "connected", "connection": "Casa", "ip": ["192.168.0.107/24"]},
+                    "devices": [{"device": "wlan0", "type": "wifi", "state": "connected", "connection": "Casa", "ip": ["10.0.0.20/24"]},
                                 {"device": "eth0", "type": "ethernet", "state": "unavailable", "connection": "", "ip": []}],
                     "saved": [{"name": "Casa", "type": "802-11-wireless", "auto": "yes", "device": "wlan0"},
                               {"name": "Router 4G", "type": "802-11-wireless", "auto": "yes", "device": ""}],
