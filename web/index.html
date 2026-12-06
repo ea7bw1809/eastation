@@ -504,7 +504,7 @@ span.ok,b.ok{color:var(--ok)}span.warn{color:var(--warn)}b.crit,span.crit{color:
       <div class="btns"><button class="btn p" data-save="freq">Guardar y aplicar</button></div>
     </div>
     <div class="card"><h3>Hardware RF</h3>
-      <label class="sw"><input type="checkbox" id="rEn"><span>Radio activada</span><span class="hint">Apagada = el motor arranca sin SDR (útil para configurar)</span></label>
+      <label class="sw"><input type="checkbox" id="rEn"><span>Radio activada</span><span class="hint">Apagada = la BTS no emite y el motor queda parado</span></label>
       <div class="form" style="margin-top:12px">
         <label>Dispositivo SoapySDR<input id="rDev" placeholder="driver=sx"><span class="hint">Ver con: SoapySDRUtil --find</span></label>
         <label>Corrección PPM<input id="rPpm" type="number" step="0.1" inputmode="decimal"></label>
@@ -1003,6 +1003,7 @@ function render(){
   if(!ST)return;const c=CFG||ST.config;
   const eng=ST.engine;$('#engTxt').textContent=eng==='active'?'BTS en el aire':eng==='demo'?'BTS (demo)':'BTS '+eng;
   $('#engDot').className='dot '+(eng==='active'||eng==='demo'?'ok':eng==='activating'?'warn':'bad');
+  if(eng!=='active'&&eng!=='demo'&&!((c.rf||{}).enabled)&&!((c.multicell||{}).enabled)){$('#engTxt').textContent='Radio desactivada';$('#engDot').className='dot warn'}
   $('#demoChip').hidden=!DEMO&&!ST.demo;$('#sideVer').textContent='EA Station '+((ST.system||{}).version||'');
   $('#nxStatus').textContent=ST.nextion?'● '+ST.nextion:'';
   $('#brewChip').hidden=ST.brew==null;$('#brewDot').className='dot '+(ST.brew?'ok':'bad');

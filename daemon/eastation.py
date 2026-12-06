@@ -17,7 +17,7 @@ import threading, time, collections
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
 
-VERSION = "0.26.4"
+VERSION = "0.26.5"
 ETC = "/etc/eastation"
 MASK = "••••"
 PROFILE_NET_KEYS = ("mcc", "mnc", "core_host", "core_port", "core_tls", "core_user", "core_pass")
@@ -1510,7 +1510,21 @@ def render_engine_config(cfg):
     os.chmod(tmp, 0o600); os.replace(tmp, dst)
     return True, dst
 
+CFG = None
+
+def engine_wanted(c):
+    """¿Tiene sentido que corra el motor? Sin radio (backend None) solo llena el log
+    con miles de avisos "entity Phy not found" por segundo y se come la CPU."""
+    mc = c.get("multicell") or {}
+    return bool(c["rf"].get("enabled")) or bool(mc.get("enabled") and any(x.get("enabled", True) for x in mc.get("cells") or []))
+
 def systemctl(action, unit):
+    if CFG and action in ("start", "restart") and unit == CFG.data["engine"]["unit"] and not engine_wanted(CFG.data):
+        _systemctl("stop", unit)
+        return True, "Radio desactivada: la BTS queda parada (actívala en Radio)"
+    return _systemctl(action, unit)
+
+def _systemctl(action, unit):
     try:
         r = subprocess.run(["systemctl", action, unit], capture_output=True, text=True, timeout=20)
         return r.returncode == 0, (r.stdout + r.stderr).strip()
@@ -2664,7 +2678,10 @@ def main():
     cfg = Config(a.etc)
     Handler.cfg, Handler.web, Handler.demo = cfg, a.web, a.demo
     load_users(os.path.join(a.etc, "users.csv"))
-    global NX, RID, UPD, LH, HL, TDB, SDSCMD
+    global NX, RID, UPD, LH, HL, TDB, SDSCMD, CFG
+    CFG = cfg
+    if not a.demo and not engine_wanted(cfg.data) and engine_status(cfg.data["engine"]["unit"]) == "active":
+        _systemctl("stop", cfg.data["engine"]["unit"])      # systemd la arranca al encender aunque no haya radio
     RID = RadioID(cfg, os.path.join(a.data, "radioid.sqlite"))
     if not a.demo: threading.Thread(target=RID.loop, daemon=True).start()
     LH = LastHeard(cfg, os.path.join(a.data, "lastheard.sqlite"))
