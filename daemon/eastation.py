@@ -17,7 +17,7 @@ import threading, time, collections
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
 
-VERSION = "0.25.0"
+VERSION = "0.26.0"
 ETC = "/etc/eastation"
 MASK = "••••"
 PROFILE_NET_KEYS = ("mcc", "mnc", "core_host", "core_port", "core_tls", "core_user", "core_pass")
@@ -894,6 +894,36 @@ class State:
         self.brew = None               # True/False según el motor, None = desconocido
         self.calls = {}                # call_id -> (ts, gssi)
         self.segs = {}                 # ts -> tramo en curso (quién habla ahora) para Last Heard
+        self.emerg = {}                # issi -> emergencia activa (estado de emergencia o llamada de emergencia)
+        self.pos = {}                  # issi -> (lat, lon, t) última posición LIP recibida por RF
+
+    def emerg_add(self, issi, kind, dst="", t0=None):
+        issi = str(issi)
+        with self.lock:
+            new = issi not in self.emerg
+            e = self.emerg.setdefault(issi, {"issi": issi, "kind": kind, "dst": str(dst or ""), "since": t0 or time.time()})
+            if kind == "llamada": e["call"] = True
+        if new:
+            cs, nm = self.who(issi)
+            self.emit("emergency", issi=issi, callsign=cs, dst=str(dst or ""), how=kind)
+            self.live({"kind": "emerg"})
+        return new
+
+    def emerg_del(self, issi, why):
+        issi = str(issi)
+        with self.lock: e = self.emerg.pop(issi, None)
+        if e:
+            self.emit("emergency_end", issi=issi, callsign=self.who(issi)[0], why=why)
+            self.live({"kind": "emerg"})
+        return e
+
+    def emerg_list(self):
+        with self.lock: items = [dict(e) for e in self.emerg.values()]; pos = dict(self.pos)
+        for e in items:
+            e.update({k: v for k, v in self.info(e["issi"]).items()})
+            p = pos.get(e["issi"])
+            if p: e["lat"], e["lon"], e["pos_t"] = p
+        return sorted(items, key=lambda x: x["since"])
 
     def live(self, ev):
         """Envía al panel sin guardarlo en el historial (datos RF en tiempo real)."""
@@ -1020,6 +1050,8 @@ class State:
                     "calls_today": self.calls_today, "sds_today": self.sds_today}
 
 S = State()
+
+LIP_RE = re.compile(r"LIP position:\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)")
 
 # --------------------------------------------------------------- config
 def load_json(path, default):
@@ -1854,6 +1886,10 @@ class EngineLink:
             for k, src in (("tx_visual", "last_tx_visual"), ("tx_quality", "last_tx_quality"), ("sdr_health", "last_sdr_health")):
                 if m.get(src): S.rf[k] = dict(m[src], type=k, _t=time.time())
             if m.get("brew_online") is not None: S.brew = bool(m["brew_online"])
+            live = {str(e.get("issi")) for e in m.get("emergencies") or []}
+            for e in m.get("emergencies") or []:
+                S.emerg_add(e.get("issi"), "estado", e.get("dest_ssi"), time.time() - float(e.get("started_secs_ago") or 0))
+            for i in [k for k, v in S.emerg.items() if v["kind"] == "estado" and k not in live]: S.emerg_del(i, "motor")
             return
         if t == "ms_registered":
             S.register(m["issi"])
@@ -1872,6 +1908,8 @@ class EngineLink:
             issi = m.get("caller_issi") or None
             src = "rf" if issi and S.terminals.get(str(issi), {}).get("online") else "red"
             S.call_start(issi, m.get("gssi"), ts, src)
+            if int(m.get("priority") or 0) >= 15 and issi:   # llamada de emergencia (prioridad 15)
+                S.emerg_add(issi, "llamada", m.get("gssi") or m.get("called_issi"))
             with S.lock:
                 n = next((k for k, v in S.timeslots.items() if v and v.get("gssi") == str(m.get("gssi"))), None)
                 S.calls[m.get("call_id")] = (n, str(m.get("gssi")))
@@ -1886,14 +1924,23 @@ class EngineLink:
             info = S.calls.pop(m.get("call_id"), None)
             S.call_end(info[1] if info else None)
         elif t == "sds_log":
+            if m.get("direction") == "rx" and int(m.get("protocol_id") or 0) == 10:   # posición LIP
+                g = LIP_RE.search(m.get("text") or "")
+                if g:
+                    la, lo = float(g.group(1)), float(g.group(2))
+                    if abs(la) <= 90 and abs(lo) <= 180 and not (abs(la) < 1e-9 and abs(lo) < 1e-9):
+                        with S.lock: S.pos[str(m.get("source_issi"))] = (la, lo, time.time())
+                        if str(m.get("source_issi")) in S.emerg: S.live({"kind": "emerg"})
+                return
             S.sds(m.get("source_issi"), m.get("dest_issi"), m.get("text") or "")
             if (m.get("direction") == "rx" and str(m.get("dest_issi")) == "9999" and not m.get("is_group")
                     and (m.get("text") or "").strip()):
                 threading.Thread(target=SDSCMD.handle, args=(str(m.get("source_issi")), m["text"]), daemon=True).start()
         elif t == "emergency_added":
-            issi = str(m.get("issi")); S.emit("emergency", issi=issi, callsign=S.who(issi)[0], dst=str(m.get("dest_ssi", "")))
+            S.emerg_add(m.get("issi"), "estado", m.get("dest_ssi", ""))
         elif t == "emergency_removed":
-            issi = str(m.get("issi")); S.emit("emergency_end", issi=issi, callsign=S.who(issi)[0])
+            e = S.emerg.get(str(m.get("issi")))
+            if e and not e.get("call"): S.emerg_del(m.get("issi"), "walkie")
         elif t == "brew_status":
             S.brew = bool(m.get("connected"))
             S.emit("engine", state="brew", text="Core Brew conectado" if S.brew else "Core Brew desconectado")
@@ -2132,6 +2179,7 @@ class Handler(BaseHTTPRequestHandler):
             snap["system"] = sysinfo(); snap["config"] = self.cfg.public(); snap["demo"] = self.demo
             snap["nextion"] = NX.status if NX else "apagada"
             snap["link"] = S.link; snap["brew"] = S.brew
+            snap["emergencies"] = S.emerg_list()
             snap["radioid"] = RID.info() if RID else None
             snap["health"] = HL.info() if HL else None
             snap["care"] = CARE.status()
@@ -2546,6 +2594,13 @@ class Handler(BaseHTTPRequestHandler):
                 ok, msg = UPD.install(rollback=(act == "rollback"))
                 return self._send(200 if ok else 500, {"ok": ok, "msg": msg})
             return self._send(404, {"error": "acción"})
+        if p == "/api/emergency/ack":
+            issi = str(body.get("issi") or "").strip()
+            if not issi.isdigit(): return self._send(400, {"error": "ISSI"})
+            e = S.emerg.get(issi)
+            if e and e["kind"] == "estado" and ENG: ENG.command({"type": "emergency_clear", "issi": int(issi)})
+            S.emerg_del(issi, "atendida")
+            return self._send(200, {"ok": True})
         if p == "/api/password":
             np = body.get("new", "")
             if len(np) < 6: return self._send(400, {"error": "mínimo 6 caracteres"})

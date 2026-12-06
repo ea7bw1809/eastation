@@ -87,6 +87,8 @@ En **Servicios → Órdenes por SDS** (apagado de inicio): un walkie autorizado 
 El panel está en **español, inglés, portugués y alemán**. Se elige arriba a la derecha (se guarda en el navegador; la primera vez usa el idioma del navegador). Las traducciones están en `web/i18n.js`: el texto original del panel es español y se traduce al vuelo; lo que no esté en el diccionario se queda en español.
 
 ### Asistente, servicios y varias celdas
+- **Alarma de emergencia**: cuando un walkie pulsa emergencia (estado de emergencia o llamada con prioridad 15) sale un aviso rojo encima de todo el panel, con sonido, indicativo, nombre y, si el walkie manda su posición (LIP) a esta BTS, un mapa. **Atender** quita la alarma y avisa al walkie; **Silenciar** corta el sonido.
+- **Nombre en el core Brew**: el motor se compila como «EA Station (Bost FlowStation)» (`tools/engine-name.sh`, lo usan el workflow *Motor arm64* y el instalador). Otro nombre: variable `EASTATION_ENGINE_NAME`.
 - **Asistente de puesta en marcha** al primer arranque: obliga a cambiar la contraseña de fábrica y configura estación, SDR (con búsqueda), frecuencias y Brew. Se puede reabrir desde Sistema.
 - **Servicios**: control remoto U-STATUS, METAR, APRS WX, DAPNET, GeoAlarm y SIP (Asterisk), todos apagados de inicio.
 - **Varias celdas / varios SDR** (Radio, experimental, apagado de inicio).

@@ -40,6 +40,7 @@ elif [ -n "$BLUESTATION_REPO" ]; then
   fi
   command -v cargo >/dev/null || { curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal; . "$HOME/.cargo/env"; }
   rm -rf /tmp/bs && git clone --depth 1 -b "$BLUESTATION_BRANCH" "$BLUESTATION_REPO" /tmp/bs
+  sh "$SRC/tools/engine-name.sh" /tmp/bs || true
   (cd /tmp/bs && cargo build --release -p bluestation-bs)
   install -m 755 /tmp/bs/target/release/bluestation-bs /opt/eastation/engine/bin/bluestation-bs
   rm -rf /tmp/bs "$HOME/.cargo/registry"

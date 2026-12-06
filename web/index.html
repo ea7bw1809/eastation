@@ -242,6 +242,30 @@ header.top{border-bottom-color:var(--edge)}
 #nav button:hover{color:#fff;background:var(--card)}
 #nav button.on{color:#fff;font-weight:650}
 #nav button.on i{color:#ffa630}
+/* alarma de emergencia */
+#emBox{position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:60;width:min(760px,calc(100vw - 24px));display:flex;flex-direction:column;gap:10px;max-height:calc(100vh - 24px);overflow-y:auto}
+#emBox[hidden]{display:none}
+.em{background:linear-gradient(135deg,#3a0610,#1c0308);border:2px solid #ff3355;border-radius:12px;padding:14px 16px;box-shadow:0 0 0 0 rgba(255,51,85,.7),0 18px 50px rgba(0,0,0,.6);animation:emPulse 1.2s infinite}
+@keyframes emPulse{0%{box-shadow:0 0 0 0 rgba(255,51,85,.65),0 18px 50px rgba(0,0,0,.6)}70%{box-shadow:0 0 0 18px rgba(255,51,85,0),0 18px 50px rgba(0,0,0,.6)}100%{box-shadow:0 0 0 0 rgba(255,51,85,0),0 18px 50px rgba(0,0,0,.6)}}
+.em .top{display:flex;align-items:center;gap:12px}
+.em .sos{flex:none;width:52px;height:52px;border-radius:50%;background:#ff3355;color:#fff;display:grid;place-items:center;font-weight:900;font-size:15px;letter-spacing:1px;animation:emBlink .6s steps(2) infinite}
+@keyframes emBlink{50%{background:#7a0a1e}}
+.em .who{flex:1;min-width:0}
+.em .who .k{font-family:var(--mono);font-size:11px;letter-spacing:2px;color:#ff8a9c}
+.em .who .c{font-size:26px;font-weight:800;color:#fff;display:flex;align-items:center;gap:8px}
+.em .who .c .flag{height:20px}
+.em .who .n{color:#ffd0d7;font-size:13.5px}
+.em .meta{display:flex;flex-wrap:wrap;gap:6px 16px;margin-top:10px;font-size:12.5px;color:#ffc2cc}
+.em .meta b{color:#fff;font-family:var(--mono)}
+.em .map{margin-top:10px;border-radius:8px;overflow:hidden;border:1px solid rgba(255,51,85,.5);height:220px;background:#10040a}
+.em .map iframe{width:100%;height:100%;border:0;filter:saturate(.9)}
+.em .nomap{margin-top:10px;font-size:12px;color:#ff9fb0}
+.em .act{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}
+.em .act .btn{border-color:#ff3355}
+.em .act a.btn{text-decoration:none;color:var(--tx);display:inline-flex;align-items:center}
+.em .act .ack{background:#ff3355;color:#fff;font-weight:700;border-color:#ff3355}
+#emChip{background:#ff3355;color:#fff;border-color:#ff3355;font-weight:700;cursor:pointer;animation:emBlink .6s steps(2) infinite}
+@media(max-width:640px){.em .who .c{font-size:21px}.em .map{height:170px}}
 /* columna derecha (pantallas anchas) */
 .cwrap{display:flex;align-items:flex-start;min-width:0}
 .cwrap>main{flex:1;min-width:0}
@@ -385,12 +409,14 @@ span.ok,b.ok{color:var(--ok)}span.warn{color:var(--warn)}b.crit,span.crit{color:
   <div class="hspace"></div>
   <span class="chip" id="profChip" title="Perfil de conexión activo">⇄ <span id="profTxt">—</span></span>
   <span class="chip crit" id="passWarn" hidden style="cursor:pointer" title="Sistema → Contraseña del panel">⚠ Contraseña de fábrica</span>
+  <span class="chip" id="emChip" hidden title="Ver emergencias">🆘 EMERGENCIA</span>
   <span class="chip" id="hlChip" hidden style="cursor:pointer" title="Ver en Sistema"></span>
   <span class="chip" id="brewChip" hidden><span class="dot" id="brewDot"></span>Brew</span>
   <span class="chip"><span class="dot" id="engDot"></span><span id="engTxt">—</span></span>
   <select class="chip notr" id="langSel" title="Idioma" style="padding:4px 8px;cursor:pointer"></select>
   <span class="chip mono" id="clock">--:--:--</span>
 </header>
+<div id="emBox" hidden role="alertdialog" aria-live="assertive"></div>
 <div class="cwrap">
 <main>
 <!-- PANEL -->
@@ -894,6 +920,36 @@ $('#burger').onclick=()=>document.body.classList.toggle('nav-open');$('#scrim').
 window.addEventListener('hashchange',()=>go(location.hash.slice(1),false));
 if(location.hash.length>1)go(location.hash.slice(1),false);
 setInterval(()=>$('#clock').textContent=new Date().toLocaleTimeString('es-ES'),1000);
+/* ---- alarma de emergencia ---- */
+let EM_MUTE=new Set(),EM_HIDE=new Set(),EM_AC=null,EM_TIMER=null,EM_KEY='';
+function emBeep(){try{EM_AC=EM_AC||new (window.AudioContext||window.webkitAudioContext)();const t=EM_AC.currentTime;
+  [0,.28].forEach((d,i)=>{const o=EM_AC.createOscillator(),g=EM_AC.createGain();o.type='square';o.frequency.setValueAtTime(i?660:990,t+d);
+    g.gain.setValueAtTime(0,t+d);g.gain.linearRampToValueAtTime(.18,t+d+.02);g.gain.linearRampToValueAtTime(0,t+d+.24);o.connect(g).connect(EM_AC.destination);o.start(t+d);o.stop(t+d+.26)})}catch(e){}}
+function emSound(on){if(on&&!EM_TIMER){emBeep();EM_TIMER=setInterval(emBeep,1500)}else if(!on&&EM_TIMER){clearInterval(EM_TIMER);EM_TIMER=null}}
+function emRender(){const L=(ST&&ST.emergencies)||[],box=$('#emBox');
+  $('#emChip').hidden=!L.length;
+  const vis=L.filter(e=>!EM_HIDE.has(e.issi));
+  emSound(L.some(e=>!EM_MUTE.has(e.issi)));
+  const key=JSON.stringify(vis.map(e=>[e.issi,e.kind,e.lat,e.lon,EM_MUTE.has(e.issi)]));
+  if(key===EM_KEY){vis.forEach(e=>{const x=$('#emT'+e.issi);if(x)x.textContent=ago(e.since)});return}
+  EM_KEY=key;box.hidden=!vis.length;
+  box.innerHTML=vis.map(e=>{const pos=e.lat!=null,ll=pos?(+e.lat).toFixed(5)+', '+(+e.lon).toFixed(5):'',d=.006;
+    const map=pos?`<div class="map"><iframe loading="lazy" referrerpolicy="no-referrer" src="https://www.openstreetmap.org/export/embed.html?bbox=${e.lon-d},${e.lat-d*.6},${+e.lon+d},${+e.lat+d*.6}&layer=mapnik&marker=${e.lat},${e.lon}"></iframe></div>`
+      :'<div class="nomap">Sin posición GPS: el walkie no ha mandado ubicación (LIP) a esta BTS.</div>';
+    return `<div class="em"><div class="top"><div class="sos">SOS</div><div class="who"><div class="k">${e.kind==='llamada'?'LLAMADA DE EMERGENCIA':'EMERGENCIA'}</div>
+      <div class="c">${flag(e)}${esc(e.callsign||e.issi)}</div><div class="n">${esc([e.name,e.city||e.region,e.country].filter(Boolean).join(' · '))}</div></div></div>
+      <div class="meta"><span>ISSI <b>${esc(e.issi)}</b></span>${e.dst?`<span>Destino <b>${esc(e.dst)}</b></span>`:''}<span>Hace <b id="emT${esc(e.issi)}">${ago(e.since)}</b></span>${pos?`<span>Posición <b>${ll}</b>${e.pos_t?' · '+ago(e.pos_t):''}</span>`:''}</div>
+      ${map}<div class="act"><button class="btn ack" data-emack="${esc(e.issi)}">✓ Atender</button>
+      <button class="btn" data-emmute="${esc(e.issi)}">${EM_MUTE.has(e.issi)?'🔔 Sonido':'🔇 Silenciar'}</button>
+      ${pos?`<a class="btn" target="_blank" rel="noopener" href="https://www.google.com/maps?q=${e.lat},${e.lon}">📍 Abrir mapa</a>`:''}
+      <button class="btn" data-emhide="${esc(e.issi)}">Ocultar</button></div></div>`}).join('')}
+document.addEventListener('click',async ev=>{const b=ev.target.closest('[data-emack],[data-emmute],[data-emhide]');if(!b)return;
+  if(b.dataset.emmute){const i=b.dataset.emmute;EM_MUTE.has(i)?EM_MUTE.delete(i):EM_MUTE.add(i);EM_KEY='';emRender();return}
+  if(b.dataset.emhide){EM_HIDE.add(b.dataset.emhide);EM_MUTE.add(b.dataset.emhide);EM_KEY='';emRender();return}
+  const i=b.dataset.emack;if(!confirmBox('¿Dar por atendida la emergencia de '+i+'? Se quita la alarma y se avisa al walkie.'))return;
+  if(DEMO){ST.emergencies=ST.emergencies.filter(e=>e.issi!==i);EM_KEY='';emRender();return}
+  if(await post('api/emergency/ack',{issi:i})){EM_HIDE.delete(i);EM_MUTE.delete(i);fetchState()}});
+$('#emChip').onclick=()=>{EM_HIDE.clear();EM_KEY='';emRender()};
 function railClock(){const n=new Date(),p=x=>String(x).padStart(2,'0'),L=(window.EA_LANG||document.documentElement.lang||'es');
   $('#rT').innerHTML=p(n.getHours())+':'+p(n.getMinutes())+'<small>'+p(n.getSeconds())+'</small>';
   try{$('#rD').textContent=n.toLocaleDateString(L,{weekday:'long',day:'numeric',month:'long'})}catch(e){$('#rD').textContent=n.toLocaleDateString()}
@@ -937,7 +993,7 @@ function connectSSE(){
   es.onerror=()=>{es.close();setTimeout(connectSSE,4000)};
 }
 function onEvent(ev){
-  if(!ST)return;if(ev.kind==='rf'){rfIn(ev);return}if(ev.kind==='lh'){lhIn(ev);return}ST.events.unshift(ev);ST.events.length=Math.min(ST.events.length,300);
+  if(!ST)return;if(ev.kind==='rf'){rfIn(ev);return}if(ev.kind==='emerg'){fetchState();return}if(ev.kind==='lh'){lhIn(ev);return}ST.events.unshift(ev);ST.events.length=Math.min(ST.events.length,300);
   if(ev.kind==='call_start'||ev.kind==='call_end'||ev.kind==='register'||ev.kind==='deregister'||ev.kind==='sds')fetchState();
   else render();
 }
@@ -958,6 +1014,7 @@ function render(){
   $('#kOnline').textContent=online.length;$('#kSeen').textContent=ST.terminals.length+' vistos';
   $('#kCalls').textContent=ST.calls_today;$('#kSds').textContent=ST.sds_today;
   try{railRender()}catch(e){}
+  try{emRender()}catch(e){console.error(e)}
   const dl=c.rf.dl_freq_hz, ul=dl+c.rf.duplex_hz;
   $('#kFreq').textContent=mhz(dl);$('#kUl').textContent='UL '+mhz(ul)+' MHz';
   $('#mainCarrier').textContent='Main carrier '+Math.round((dl-4e8)/25e3)+' · MCC '+c.network.mcc+' · MNC '+c.network.mnc;
@@ -1686,7 +1743,7 @@ function startDemo(){if(DEMO)return;DEMO=true;
       {id:'core-lan',name:'Core en casa (LAN)',core_host:'10.0.0.50',core_port:9000,core_tls:false,mcc:901,mnc:1,core_user:'1000001',core_pass:'••••',talkgroups:[214,91],timers:{reconnect_delay_secs:5,backhaul_hysteresis_secs:0}},
       {id:'pruebas',name:'Servidor de pruebas',core_host:'tetra.ejemplo.net',core_port:9000,core_tls:true,mcc:901,mnc:2,core_user:'1000001',core_pass:'',talkgroups:[91,214]}]};
   ST={engine:'demo',demo:true,nextion:'conectada en /dev/serial0',terminals:[],timeslots:{1:{use:'MCCH'},2:null,3:null,4:null},events:[],activity:Array.from({length:60},()=>Math.random()<.4?Math.floor(Math.random()*4):0),
-    care:{log2ram_installed:true,log2ram_active:true,journald_limits:true,journal_bytes:31e6,varlog_bytes:36e6,dev:'mmcblk0',written_mb:84.2,written_mb_day:96.3,uptime_h:21,watchdog_dev:true,watchdog_conf:true,watchdog_runtime:'15s',watchdog_active:true,busy:'',msg:''},health:{supported:true,level:'ok',uv_now:false,uv_boot:true,thr_now:[],thr_boot:['tensión baja'],uv_count:1,uv_last:now()-5400,temp:52.4,temp_max:58.1,volt:1.2875,temp_level:'ok',raw:'0x50000',temp_warn:70,temp_crit:80,temps:Array.from({length:120},(_,i)=>+(50+6*Math.sin(i/15)+Math.random()).toFixed(1))},radioid:{enabled:true,url:'https://radioid.net/static/user.csv',refresh_hours:24,count:287412,updated:now()-7200,status:'lista'},uptime:now()-3600*5.3,calls_today:37,sds_today:6,config:CFG,system:{model:'Raspberry Pi 3 Model B Plus Rev 1.3',hostname:'eastation',ip:['10.0.0.20','10.0.0.21'],version:'0.3.0',cpu_pct:23,mem_pct:41,disk_pct:18,temp_c:52.4}};
+    care:{log2ram_installed:true,log2ram_active:true,journald_limits:true,journal_bytes:31e6,varlog_bytes:36e6,dev:'mmcblk0',written_mb:84.2,written_mb_day:96.3,uptime_h:21,watchdog_dev:true,watchdog_conf:true,watchdog_runtime:'15s',watchdog_active:true,busy:'',msg:''},health:{supported:true,level:'ok',uv_now:false,uv_boot:true,thr_now:[],thr_boot:['tensión baja'],uv_count:1,uv_last:now()-5400,temp:52.4,temp_max:58.1,volt:1.2875,temp_level:'ok',raw:'0x50000',temp_warn:70,temp_crit:80,temps:Array.from({length:120},(_,i)=>+(50+6*Math.sin(i/15)+Math.random()).toFixed(1))},radioid:{enabled:true,url:'https://radioid.net/static/user.csv',refresh_hours:24,count:287412,updated:now()-7200,status:'lista'},uptime:now()-3600*5.3,emergencies:/emerg/.test(location.search)?[{issi:'2140001',kind:'estado',dst:'214',since:now()-42,callsign:'EA0DM1',name:'Operador 1',city:'Córdoba',region:'Andalucía',country:'España',cc:'es',lat:37.8882,lon:-4.7794,pos_t:now()-20}]:[],calls_today:37,sds_today:6,config:CFG,system:{model:'Raspberry Pi 3 Model B Plus Rev 1.3',hostname:'eastation',ip:['10.0.0.20','10.0.0.21'],version:'0.3.0',cpu_pct:23,mem_pct:41,disk_pct:18,temp_c:52.4}};
   const ev=(k,o)=>{const e={t:now(),kind:k,...o};ST.events.unshift(e);ST.events.length=Math.min(ST.events.length,300);
     demoLog.push(new Date().toISOString()+' INFO tetra_entities '+k+' '+JSON.stringify(o));if(demoLog.length>300)demoLog.shift()};
   const reg=u=>{let t=ST.terminals.find(x=>x.issi===u[0]);if(!t){t=I(u);ST.terminals.push(t)}
