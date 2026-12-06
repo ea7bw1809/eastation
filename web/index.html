@@ -290,7 +290,7 @@ header.top{border-bottom-color:var(--edge)}
 .rspark{width:100%;height:46px;display:block}
 .rrow{display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-top:1px solid var(--edge2);font-size:12.5px;color:var(--mut)}
 .rrow:first-of-type{border-top:0}
-.rrow b{font-family:var(--mono);color:var(--tx);font-weight:600}
+.rrow b{font-family:var(--mono);color:var(--tx);font-weight:600;white-space:nowrap}
 .rbig{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;text-align:center}
 .rbig div b{display:block;font-family:var(--mono);font-size:20px;color:#fff}
 .rbig div span{font-size:10.5px;color:var(--mut)}
@@ -1090,7 +1090,7 @@ function meter(id,v,max,txt,hotAt){const el=$(id);if(v==null){el.querySelector('
 function hlRender(){const h=ST.health,ch=$('#hlChip');
   if(!h||!h.supported&&h.temp==null){ch.hidden=true;$('#hlSt').innerHTML='<span class="k">Estado</span><span>No disponible (no es una Raspberry)</span>';return}
   ch.hidden=h.level==='ok';ch.className='chip '+h.level;
-  ch.textContent=h.uv_now?'⚡ Tensión baja':h.temp_level!=='ok'?'▲ '+(h.temp??'—')+' °C':h.thr_now.length?'▲ '+h.thr_now.join(', '):'';
+  ch.textContent=h.uv_now?'⚡ Tensión baja':h.temp_level!=='ok'?'▲ '+(h.temp??'—')+' °C':h.thr_now.filter(x=>x!=='límite de temperatura').length?'▲ '+h.thr_now.filter(x=>x!=='límite de temperatura').join(', '):'';
   const cls=(b,lv)=>b?lv:'ok',ago2=t=>t?new Date(t*1000).toLocaleString('es-ES'):'';
   const rows=[['Tensión ahora',h.supported?`<span class="${cls(h.uv_now,'crit')}">${h.uv_now?'BAJA':'Correcta'}</span>`:'—'],
     ['Desde el arranque',h.supported?`<span class="${cls(h.uv_boot,'warn')}">${h.uv_boot?'Ha habido bajadas de tensión':'Sin bajadas'}</span>`:'—'],

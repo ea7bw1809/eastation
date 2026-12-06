@@ -17,7 +17,7 @@ import threading, time, collections
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
 
-VERSION = "0.26.1"
+VERSION = "0.26.2"
 ETC = "/etc/eastation"
 MASK = "••••"
 PROFILE_NET_KEYS = ("mcc", "mnc", "core_host", "core_port", "core_tls", "core_user", "core_pass")
@@ -633,8 +633,11 @@ class Health:
                 self.temps.append(round(temp, 1)); self.last_sample = now
                 st["volt"] = read_volt()
             st["temp_max"] = max(self.temps) if self.temps else st["temp"]
+        # el «límite de temperatura» del firmware (60 °C en la Pi 3B+) solo baja un poco la
+        # velocidad: se ve en Sistema, pero no enciende el aviso de arriba
+        thr = [t for t in st["thr_now"] if t != THROTTLE_BITS[3]]
         st["level"] = "crit" if st["uv_now"] or st["temp_level"] == "crit" else \
-                      "warn" if st["temp_level"] == "warn" or st["thr_now"] else "ok"
+                      "warn" if st["temp_level"] == "warn" or thr else "ok"
 
     def loop(self):
         while True:
