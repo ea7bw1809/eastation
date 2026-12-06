@@ -152,3 +152,7 @@ python3 daemon/eastation.py --demo --port 8080 --web web --etc /tmp/ea
 
 ## Licencias
 EA Station. Bost FlowStation / FlowStation / tetra-bluestation: Apache 2.0; respeta sus avisos de licencia si distribuyes la imagen. Banderas de flag-icons (MIT, `web/flags/LICENSE-flag-icons.txt`). Los nombres de las claves de configuración siguen el `example_config/config.toml` de Bost FlowStation.
+
+## Agradecimientos
+- **EA8DLF**, por su ayuda con la parte de la pantalla Nextion y por el diseño *Tetra_JCT_Nextion_Display*, en el que se basa la plantilla "EA8DLF" de la sección Pantalla Nextion.
+- **EA4HBL** (Bost FlowStation), **YO6RZV** (FlowStation) y el proyecto **tetra-bluestation**, por el motor radio que usa EA Station.
