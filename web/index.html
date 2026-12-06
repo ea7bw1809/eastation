@@ -242,6 +242,34 @@ header.top{border-bottom-color:var(--edge)}
 #nav button:hover{color:#fff;background:var(--card)}
 #nav button.on{color:#fff;font-weight:650}
 #nav button.on i{color:#ffa630}
+/* columna derecha (pantallas anchas) */
+.cwrap{display:flex;align-items:flex-start;min-width:0}
+.cwrap>main{flex:1;min-width:0}
+#rail{display:none;width:250px;flex:none;position:sticky;top:58px;padding:18px 20px 30px 0;flex-direction:column;gap:12px;max-height:calc(100vh - 58px);overflow-y:auto}
+@media(min-width:1760px){#rail{display:flex}}
+#rail .card{padding:12px 14px}
+.rclk{text-align:center}
+.rclk .t{font-family:var(--mono);font-size:34px;font-weight:700;letter-spacing:1px;color:#fff;text-shadow:0 0 18px rgba(60,200,255,.35)}
+.rclk .t small{font-size:17px;color:var(--acc);margin-left:2px}
+.rclk .d{font-size:12px;color:var(--mut);text-transform:capitalize;margin-top:2px}
+.rclk .u{display:flex;justify-content:space-between;margin-top:10px;padding-top:9px;border-top:1px solid var(--edge2);font-family:var(--mono);font-size:12px;color:var(--mut)}
+.rclk .u b{color:var(--tx)}
+.rings{display:grid;grid-template-columns:1fr 1fr;gap:10px 6px}
+.ring{display:flex;flex-direction:column;align-items:center;gap:3px}
+.ring svg{width:78px;height:78px;transform:rotate(-90deg)}
+.ring circle{fill:none;stroke-width:7}
+.ring .bg{stroke:rgba(255,255,255,.07)}
+.ring .fg{stroke-linecap:round;transition:stroke-dashoffset .8s ease,stroke .4s}
+.ring .w{position:relative;width:78px;height:78px}
+.ring .w span{position:absolute;inset:0;display:grid;place-items:center;font-family:var(--mono);font-size:14px;font-weight:700;color:#fff}
+.ring .l{font-size:10.5px;color:var(--mut);letter-spacing:1px;text-transform:uppercase;font-family:var(--mono)}
+.rspark{width:100%;height:46px;display:block}
+.rrow{display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-top:1px solid var(--edge2);font-size:12.5px;color:var(--mut)}
+.rrow:first-of-type{border-top:0}
+.rrow b{font-family:var(--mono);color:var(--tx);font-weight:600}
+.rbig{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;text-align:center}
+.rbig div b{display:block;font-family:var(--mono);font-size:20px;color:#fff}
+.rbig div span{font-size:10.5px;color:var(--mut)}
 #nav .ndot{width:8px;height:8px;border-radius:50%;background:var(--ok);box-shadow:0 0 8px var(--ok);margin-left:auto}
 .lhbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px}
 .lhbar input,.lhbar select{width:auto;padding:6px 10px}
@@ -363,6 +391,7 @@ span.ok,b.ok{color:var(--ok)}span.warn{color:var(--warn)}b.crit,span.crit{color:
   <select class="chip notr" id="langSel" title="Idioma" style="padding:4px 8px;cursor:pointer"></select>
   <span class="chip mono" id="clock">--:--:--</span>
 </header>
+<div class="cwrap">
 <main>
 <!-- PANEL -->
 <section class="view on" id="v-panel">
@@ -811,6 +840,20 @@ span.ok,b.ok{color:var(--ok)}span.warn{color:var(--warn)}b.crit,span.crit{color:
   </div>
 </section>
 </main>
+<aside id="rail" aria-label="Resumen">
+  <div class="card rclk"><div class="t" id="rT">--:--<small>--</small></div><div class="d" id="rD">—</div>
+    <div class="u"><span>UTC</span><b id="rU">--:--</b></div></div>
+  <div class="card"><h3>Raspberry Pi</h3><div class="rings" id="rRings"></div></div>
+  <div class="card"><h3>Temperatura · 1 h</h3><svg class="rspark" id="rSpark" viewBox="0 0 220 46" preserveAspectRatio="none"></svg>
+    <div class="rrow"><span>Ahora</span><b id="rTn">—</b></div><div class="rrow"><span>Máxima</span><b id="rTx">—</b></div></div>
+  <div class="card"><h3>Hoy</h3><div class="rbig"><div><b id="rCa">0</b><span>llamadas</span></div><div><b id="rSd">0</b><span>SDS</span></div><div><b id="rOn">0</b><span>online</span></div></div></div>
+  <div class="card"><h3>Estación</h3>
+    <div class="rrow"><span>Alimentación</span><b id="rPw">—</b></div>
+    <div class="rrow"><span>Tensión núcleo</span><b id="rV">—</b></div>
+    <div class="rrow"><span>Panel activo</span><b id="rUp">—</b></div>
+    <div class="rrow"><span>Perfil</span><b id="rPf">—</b></div></div>
+</aside>
+</div>
 </div>
 
 <div class="modal" id="wiz"><div class="card" style="width:min(640px,94vw);max-height:92vh;overflow:auto">
@@ -851,6 +894,30 @@ $('#burger').onclick=()=>document.body.classList.toggle('nav-open');$('#scrim').
 window.addEventListener('hashchange',()=>go(location.hash.slice(1),false));
 if(location.hash.length>1)go(location.hash.slice(1),false);
 setInterval(()=>$('#clock').textContent=new Date().toLocaleTimeString('es-ES'),1000);
+function railClock(){const n=new Date(),p=x=>String(x).padStart(2,'0'),L=(window.EA_LANG||document.documentElement.lang||'es');
+  $('#rT').innerHTML=p(n.getHours())+':'+p(n.getMinutes())+'<small>'+p(n.getSeconds())+'</small>';
+  try{$('#rD').textContent=n.toLocaleDateString(L,{weekday:'long',day:'numeric',month:'long'})}catch(e){$('#rD').textContent=n.toLocaleDateString()}
+  $('#rU').textContent=p(n.getUTCHours())+':'+p(n.getUTCMinutes())+' Z'}
+railClock();setInterval(railClock,1000);
+function rRing(l,v,max,warn,crit,txt){const r=32,C=2*Math.PI*r,f=v==null?0:Math.max(0,Math.min(1,v/max));
+  const col=v==null?'var(--dim)':v>=crit?'var(--bad)':v>=warn?'var(--warn)':'var(--acc)';
+  return `<div class="ring"><div class="w"><svg viewBox="0 0 78 78"><circle class="bg" cx="39" cy="39" r="${r}"/><circle class="fg" cx="39" cy="39" r="${r}" stroke="${col}" stroke-dasharray="${C.toFixed(1)}" stroke-dashoffset="${(C*(1-f)).toFixed(1)}"/></svg><span>${txt}</span></div><div class="l">${l}</div></div>`}
+function railRender(){if(!ST||!$('#rail'))return;const s=ST.system||{},h=ST.health||{},c=CFG||ST.config||{};
+  const tc=s.temp_c??h.temp,tw=h.temp_warn||70,tcr=h.temp_crit||80;
+  $('#rRings').innerHTML=rRing('Temp',tc,85,tw,tcr,tc!=null?Math.round(tc)+'°':'—')+rRing('CPU',s.cpu_pct,100,70,90,(s.cpu_pct??'—')+'%')
+    +rRing('RAM',s.mem_pct,100,80,92,(s.mem_pct??'—')+'%')+rRing('Disco',s.disk_pct,100,80,92,(s.disk_pct??'—')+'%');
+  const t=(h.temps||[]).filter(x=>x!=null);
+  if(t.length>1){const lo=Math.min(...t)-1,hi=Math.max(...t)+1,X=i=>(i/(t.length-1)*220).toFixed(1),Y=v=>(44-(v-lo)/(hi-lo)*40).toFixed(1);
+    const d=t.map((v,i)=>(i?'L':'M')+X(i)+' '+Y(v)).join(' ');
+    $('#rSpark').innerHTML=`<defs><linearGradient id="rg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3cc8ff" stop-opacity=".35"/><stop offset="1" stop-color="#3cc8ff" stop-opacity="0"/></linearGradient></defs><path d="${d} L220 46 L0 46Z" fill="url(#rg)"/><path d="${d}" fill="none" stroke="#3cc8ff" stroke-width="2" vector-effect="non-scaling-stroke"/>`}
+  else $('#rSpark').innerHTML='';
+  $('#rTn').textContent=tc!=null?tc.toFixed(1)+' °C':'—';$('#rTx').textContent=t.length?Math.max(...t).toFixed(1)+' °C':(h.temp_max!=null?h.temp_max.toFixed(1)+' °C':'—');
+  $('#rCa').textContent=ST.calls_today??0;$('#rSd').textContent=ST.sds_today??0;$('#rOn').textContent=(ST.terminals||[]).filter(x=>x.online).length;
+  const pw=!h.supported?'—':h.uv_now?'⚠ tensión baja':h.uv_boot?'bajada al arrancar':'correcta';
+  $('#rPw').textContent=pw;$('#rPw').style.color=h.uv_now?'var(--bad)':h.uv_boot?'var(--warn)':'';
+  $('#rV').textContent=h.volt!=null?h.volt.toFixed(3)+' V':'—';
+  $('#rUp').textContent=ST.uptime?ago(ST.uptime>1e9?ST.uptime:Date.now()/1000-ST.uptime):'—';
+  const ap=(c.profiles||[]).find(x=>x.id===c.active_profile);$('#rPf').textContent=ap?ap.name:'—'}
 
 /* ---------- datos ---------- */
 async function fetchState(){
@@ -890,6 +957,7 @@ function render(){
   const online=ST.terminals.filter(t=>t.online);
   $('#kOnline').textContent=online.length;$('#kSeen').textContent=ST.terminals.length+' vistos';
   $('#kCalls').textContent=ST.calls_today;$('#kSds').textContent=ST.sds_today;
+  try{railRender()}catch(e){}
   const dl=c.rf.dl_freq_hz, ul=dl+c.rf.duplex_hz;
   $('#kFreq').textContent=mhz(dl);$('#kUl').textContent='UL '+mhz(ul)+' MHz';
   $('#mainCarrier').textContent='Main carrier '+Math.round((dl-4e8)/25e3)+' · MCC '+c.network.mcc+' · MNC '+c.network.mnc;
