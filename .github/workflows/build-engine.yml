@@ -3,6 +3,8 @@
 name: Motor arm64
 on:
   workflow_dispatch:
+  schedule:
+    - cron: "17 4 * * *"            # cada día: solo compila si Bost FlowStation tiene cambios
   push:
     tags: ["v*"]
 permissions:
@@ -13,12 +15,24 @@ jobs:
     container: debian:bookworm          # glibc de bookworm: funciona en bookworm y trixie
     steps:
       - uses: actions/checkout@v4
+      - name: ¿Hay cambios en Bost FlowStation?
+        id: chk
+        run: |
+          apt-get update && apt-get install -y git curl ca-certificates
+          new=$(git ls-remote https://github.com/Aitorrio/bost-flowstation.git refs/heads/main | cut -f1)
+          old=$(curl -fsSL "https://github.com/${{ github.repository }}/releases/download/motor-latest/bluestation-bs-arm64.commit" || true)
+          echo "upstream=$new publicado=$old"
+          if [ "${{ github.event_name }}" = "schedule" ] && [ -n "$new" ] && [ "$new" = "$old" ]; then
+            echo "build=no" >> "$GITHUB_OUTPUT"; echo "Sin cambios: no se compila"
+          else echo "build=yes" >> "$GITHUB_OUTPUT"; fi
       - name: Dependencias
+        if: steps.chk.outputs.build == 'yes'
         run: |
           apt-get update
           apt-get install -y git curl build-essential pkg-config cmake clang libssl-dev libsoapysdr-dev
           curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
       - name: Compilar bluestation-bs
+        if: steps.chk.outputs.build == 'yes'
         run: |
           . "$HOME/.cargo/env"
           git clone --depth 1 -b main https://github.com/Aitorrio/bost-flowstation.git /tmp/bs
@@ -27,6 +41,7 @@ jobs:
           cp target/release/bluestation-bs "$GITHUB_WORKSPACE/bluestation-bs-arm64"
           git -C /tmp/bs rev-parse HEAD > "$GITHUB_WORKSPACE/bluestation-bs-arm64.commit"
       - name: Publicar en Releases
+        if: steps.chk.outputs.build == 'yes'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_type == 'tag' && github.ref_name || 'motor-latest' }}

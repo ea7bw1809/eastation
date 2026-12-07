@@ -31,6 +31,8 @@ if [ -x "$SRC/files/bluestation-bs" ]; then
 elif [ -n "$EASTATION_REPO" ] && curl -fsSL -o /tmp/bluestation-bs \
      "https://github.com/$EASTATION_REPO/releases/download/motor-latest/bluestation-bs-arm64"; then
   install -m 755 /tmp/bluestation-bs /opt/eastation/engine/bin/bluestation-bs
+  curl -fsSL -o /opt/eastation/engine/bin/bluestation-bs.commit \
+    "https://github.com/$EASTATION_REPO/releases/download/motor-latest/bluestation-bs-arm64.commit" || true
   echo "   motor descargado de github.com/$EASTATION_REPO (Releases)"
 elif [ -n "$BLUESTATION_REPO" ]; then
   echo "   compilando el motor en la Pi (puede tardar más de 1 hora)"
