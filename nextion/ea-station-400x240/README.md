@@ -2,7 +2,7 @@
 
 Diseño propio para pantallas Nextion de **3,2"** (**400×240**: NX4024T032 Basic, NX4024K032 Enhanced y TJC equivalentes). Lo maneja el panel de EA Station (y EA Station Multi) con la plantilla **«EA Station 3,2" (400×240)»** (Pantalla Nextion → botón de plantilla → Guardar). Hay versión de 3,5" en `../ea-station-480x320`.
 
-Aquí no hay `.tft` compilado: se monta una vez en **Nextion Editor** (Windows, gratuito) con estas imágenes y esta tabla. Si lo montas, sube el `.HMI` a esta carpeta.
+**Proyecto listo:** `EA_Station_400x240.HMI` (montado para NX4024T032). Ábrelo en **Nextion Editor** (Windows, gratuito), elige tu modelo en *Device* si es otro de 400×240 (p. ej. NX4024K032), pulsa *Compile* y *File → TFT file output*. Las secciones de abajo explican cómo está hecho; en el proyecto el reloj usa la fuente 4 (48 negrita).
 
 ![voz](ejemplos/voz.png) ![reposo](ejemplos/reposo.png)
 
