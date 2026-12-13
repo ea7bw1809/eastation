@@ -1,6 +1,6 @@
 # EA Station · estación base TETRA para Raspberry Pi
 
-Distribución propia para Raspberry Pi (3B+/4/5) con un HAT SDR (SXceiver/SX1255, LimeSDR…) que funciona como estación base TETRA conectada a un core Brew. El panel, el daemon de control y la generación de la configuración son de EA Station. Como motor radio usa `bluestation-bs` de **Bost FlowStation** (EA4HBL, fork de FlowStation de YO6RZV sobre tetra-bluestation, licencia Apache 2.0).
+Distribución propia para Raspberry Pi (3B+/4/5) con un HAT SDR (SXceiver o µCell BB con SX1255, LimeSDR…) que funciona como estación base TETRA conectada a un core Brew. El panel, el daemon de control y la generación de la configuración son de EA Station. Como motor radio usa `bluestation-bs` de **Bost FlowStation** (EA4HBL, fork de FlowStation de YO6RZV sobre tetra-bluestation, licencia Apache 2.0).
 
 ```
  navegador ── panel web ──REST/SSE── eastation.py ──journald◄── bluestation-bs ── SDR
@@ -124,7 +124,8 @@ En un PC Linux x86 con Docker (`sudo apt install qemu-user-static binfmt-support
 ```
 - Sin nada más, compila Bost FlowStation dentro de la imagen. Es lento por la emulación: de 1 a 3 horas.
 - Más rápido: pon un `bluestation-bs` arm64 ya compilado en `files/`.
-- Driver del SDR: por defecto compila el del **SXceiver** (SoapySX de `tejeez/sxxcvr`, `driver=sx`). Para LimeSDR usa `EASTATION_SDR=lime`; sin driver, `EASTATION_SDR=none`.
+- Driver del SDR: por defecto compila el del **SXceiver** (SoapySX de `tejeez/sxxcvr`, `driver=sx`) y el de la **µCell BB** (SoapyMuCell de `Jankyneering/mu-cell-bb-drivers`, `driver=mucell`, con su overlay). Así la misma imagen sirve con las dos placas. Solo SXceiver: `EASTATION_MUCELL=0`; solo µCell: `EASTATION_SDR=mucell`; LimeSDR: `EASTATION_SDR=lime`; sin driver: `EASTATION_SDR=none`.
+- **µCell BB:** la Raspberry carga su overlay sola desde la EEPROM de la placa. Al arrancar, si el panel detecta la µCell y el SDR sigue en `driver=sx` (el de fábrica), lo cambia a `driver=mucell`. Las etapas de ganancia son las mismas que en el SXceiver (RX lna/pga, TX dac/mixer). Soporte en pruebas.
 
 El resultado queda en `build/pi-gen/deploy/EAStation-*.img.xz`. Flashéalo con Raspberry Pi Imager. Usuario `eastation` / `cambiame`; panel en `http://eastation.local` con `admin` / `eastation`.
 
